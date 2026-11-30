@@ -1,0 +1,16 @@
+node_modules/
+.build/
+public/reveal/
+test-results/
+playwright-report/
+.playwright/
+*.log
+.DS_Store
+test/.tmp/
+test/.shots/
+Lectern.app/
+
+# --- this fork's choice (dsh-htmlppt-editor) ---
+# Upstream ignores dist/ (a build artefact). This plugin ships the built editor: a clone or
+# ZIP runs straight away, and the npm tarball carries it too, so dist/ is NOT ignored here.
+# To rebuild: cd editor && npm ci && npm run build

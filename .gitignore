@@ -1,0 +1,18 @@
+node_modules/
+/dist/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.tgz
+.idea/
+.vscode/
+
+# editor/ is the complete editor source and editor/dist is its build output — both are
+# committed on purpose, so a clone (or the npm tarball) has a runnable editor without
+# having to set up a build chain. Build caches and dependencies stay ignored.
+editor/node_modules/
+editor/.vite/
+editor/test-results/
+editor/playwright-report/
+editor/dist/**/*.map
