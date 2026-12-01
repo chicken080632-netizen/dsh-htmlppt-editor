@@ -1,6 +1,6 @@
 {
   "name": "dsh-htmlppt-editor",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "DeepSeek Harness sidebar panel that runs a bundled copy of the Lectern visual editor for AI-generated HTML slide decks: pick a folder, list decks, start and stop the local editor, then drag, retype and save straight back into the file.",
   "keywords": [
     "dsh",
@@ -37,7 +37,9 @@
     "LICENSE",
     "THIRD-PARTY-NOTICES.md",
     "editor",
-    "!editor/**/*.map"
+    "!editor/**/*.map",
+    "!editor/package.json",
+    "!editor/package-lock.json"
   ],
   "dsh": {
     "bundle": {
@@ -45,7 +47,6 @@
     },
     "client": {
       "platform": "web",
-      "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-runtime"
       ]

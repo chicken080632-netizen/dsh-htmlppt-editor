@@ -69,6 +69,8 @@ editor/              编辑器全量源码 + 构建产物（见 editor/UPSTREAM.
   dist/              构建产物（运行时加载的就是这里，已提交）
 ```
 
+发布到 npm 的包里**不含** `editor/package.json`、`editor/package-lock.json`、以及 `editor/**/*.map`：上游清单的名字是 `lectern-editor` 且没有 `dsh` 字段，留着会干扰安装器判断包根。要重建编辑器请用 GitHub 仓库（那里两份清单都在），装好的 npm 包里直接跑 `npm run build` 不行。
+
 ## 改插件本身
 
 CLI 半片是 `src/host.js`（ESM），浏览器半片是手写的 `client.js`（用 `window.__ModuleLoader__` 包装，React 由宿主的模块表提供），两者都没有构建步骤。改完用 `install_bundle` 装本地目录即可，DSH 会以 junction 方式引入，改文件刷新页面就生效。
@@ -91,6 +93,7 @@ npm run build   # 类型检查 + 构建 → editor/dist，同时刷新 Lectern.h
 
 | 版本 | 变化 |
 | --- | --- |
+| 1.1.1 | 修安装失败：发布包里不再带 `editor/package.json` 与 `editor/package-lock.json`（那是上游 Lectern 自己的清单，名字是 `lectern-editor`、没有 `dsh` 字段，部分安装路径会把它当成包根来读，于是报“这个包没有声明组合包：declares no `dsh.bundle`”）；清单里去掉 `dsh.client.immediately`，与已验证可安装的插件保持一致。编辑器本身没有改动。 |
 | 1.1.0 | 改名 `dsh-lectern-panel` → `dsh-htmlppt-editor`（侧栏入口改叫「HTML PPT 编辑器」；设置文件迁到 `dsh-htmlppt-editor.json`，旧文件仍可读）。编辑器默认改成**有面板**的房间，`?panels=on/off` 可指定，`Esc` 退出安静房间。新增**顶部格式坞**（只在安静房间出现）：文字排版与对象排版两行，改完 `Ctrl+S` 落盘。修复明亮房间里 Inspector 当前标签、面包屑、菜单、棋盘格直接用暗房色导致"看不见"的问题。面板「打开编辑器」保证落到编辑器并带上 deck，面板一打开就自动扫描。 |
 | 1.0.1 | 目录选择改用系统文件夹选择器（`uiWorkspace.pickDirectory`），保留手动输入路径。 |
 | 1.0.0 | 首次发布：选目录、扫描 deck、起停本地编辑器、在浏览器里改 HTML 幻灯片并写回原文件；编辑器源码与构建产物随包内置。 |
@@ -119,3 +122,5 @@ Open the Plugins page in DSH, choose **Add plugin**, type the package name `dsh-
 The panel opens the editor with `&panels=on`; add `&panels=off` (or press `Q` in the editor) for the quiet room, and `Esc` leaves it. Settings live in `~/.dsh/dsh-htmlppt-editor.json`; the old `dsh-lectern-panel.json` / `lectern.json` are still read, so upgrading keeps the folder you picked.
 
 To change the editor itself, edit `editor/src` and run `cd editor && npm ci && npm run build` — `editor/dist` is what the panel serves. MIT licensed; see [`editor/UPSTREAM.md`](editor/UPSTREAM.md) and [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md).
+
+The npm package deliberately leaves out `editor/package.json`, `editor/package-lock.json` and `editor/**/*.map`: that manifest belongs to upstream Lectern (`lectern-editor`, no `dsh` field), and its presence can make an installer read it as the package root and refuse the bundle with *declares no `dsh.bundle`*. Rebuild the editor from the GitHub repository, which keeps both manifests.
