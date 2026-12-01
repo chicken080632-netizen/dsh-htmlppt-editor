@@ -10,7 +10,8 @@
  */
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import net from 'node:net'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -69,9 +70,43 @@ async function writeSettings(patch) {
 
 // ------------------------------------------------------------- 编辑器本体
 
-/** 包根（src/host.js 往上两层）。 */
+/**
+ * 包根。宿主不一定把 `src/host.js` 原样 import 进来（有的加载器会先打包/转写到缓存目录），
+ * 所以 `import.meta.url` 只能当第一条线索，拿不到就退回模块解析与 profile 目录，
+ * 每一步都单独 try：这里抛错会让整个面板变成一行红字。
+ */
+const PACKAGE_NAME = 'dsh-htmlppt-editor'
+let cachedPackageRoot = null
+
+function packageRootCandidates() {
+  const list = []
+  try {
+    if (import.meta.url) list.push(dirname(dirname(fileURLToPath(import.meta.url))))
+  } catch {
+    // 没有 import.meta.url：下面的线索继续
+  }
+  for (const base of [import.meta.url, join(process.cwd(), 'noop.js')]) {
+    try {
+      const require = createRequire(base || join(process.cwd(), 'noop.js'))
+      list.push(dirname(require.resolve(`${PACKAGE_NAME}/package.json`)))
+    } catch {
+      // 解析不到就算了
+    }
+  }
+  if (process.env.DSH_PROFILE_DIR) {
+    list.push(join(process.env.DSH_PROFILE_DIR, 'node_modules', PACKAGE_NAME))
+  }
+  list.push(join(process.cwd(), 'node_modules', PACKAGE_NAME))
+  return [...new Set(list)]
+}
+
+/** 包根（第一个真的含 `editor/cli/index.js` 的候选）。 */
 function packageRoot() {
-  return dirname(dirname(fileURLToPath(import.meta.url)))
+  if (cachedPackageRoot) return cachedPackageRoot
+  const candidates = packageRootCandidates()
+  const hit = candidates.find((dir) => existsSync(join(dir, 'editor', 'cli', 'index.js'))) ?? candidates[0]
+  cachedPackageRoot = hit
+  return hit
 }
 
 /**
@@ -80,8 +115,18 @@ function packageRoot() {
  * 重新生成 `editor/dist`（运行时实际加载的就是 dist）。
  */
 function bundledEntry() {
-  const found = join(packageRoot(), 'editor', 'cli', 'index.js')
-  return existsSync(found) ? found : null
+  for (const dir of packageRootCandidates()) {
+    const found = join(dir, 'editor', 'cli', 'index.js')
+    try {
+      if (existsSync(found)) {
+        cachedPackageRoot = dir
+        return found
+      }
+    } catch {
+      // 候选目录不可用就继续
+    }
+  }
+  return null
 }
 
 /** 兜底：机器上全局装过的 lectern-editor（内置那份丢了才用得上）。 */
@@ -321,6 +366,8 @@ function snapshot(settings) {
     url: running ? `http://127.0.0.1:${runtime.port}/?ws=local` : null,
     log: runtime.log.slice(-2500),
     lectern: { found: Boolean(entry), entry: entry ?? null },
+    /** 排查用：包根解析到哪、候选有哪些（面板把它摊在「服务日志」里）。 */
+    package: { root: packageRoot(), candidates: packageRootCandidates() },
     settings: { root: settings?.root ?? '', port: settings?.port ?? DEFAULT_PORT },
   }
 }
@@ -413,7 +460,25 @@ export const name = 'dsh-htmlppt-editor'
 
 export const inject = ['webServer', 'connection']
 
+/**
+ * 排查用的小日志：`~/.dsh/dsh-htmlppt-editor.log`。宿主把 Host 半片塞进什么加载器里，
+ * 从外面是看不见的，所以每次 apply 把"包根解析到哪、编辑器找到没有"写一行，出问题有据可查。
+ */
+function trace(line) {
+  try {
+    const file = join(homedir(), '.dsh', 'dsh-htmlppt-editor.log')
+    if (existsSync(file) && statSync(file).size > 256_000) return
+    const stamp = new Date().toISOString()
+    appendFile(file, `${stamp} ${line}\n`, 'utf8').catch(() => {})
+  } catch {
+    // 写不进去不影响功能
+  }
+}
+
 export function apply(ctx) {
+  const entry = resolveLectern()
+  trace(`apply pkg=${packageRoot()} entry=${entry ?? 'none'} candidates=[${packageRootCandidates().join(' | ')}]`)
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: ROUTE,
