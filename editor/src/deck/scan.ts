@@ -312,6 +312,22 @@ export function scanRevealSize(html: string): { width?: number; height?: number 
   return out;
 }
 
+/**
+ * A plain (non-reveal) deck has no scripted size to read, so it may declare one
+ * itself: `<meta name="lectern-size" content="1024x768">`. Without it the deck is
+ * rendered in a 16:9 box, which is right for most full-bleed decks.
+ */
+export function scanPlainSize(html: string): { width?: number; height?: number } {
+  const meta = /<meta\b[^>]*>/gi;
+  let tag: RegExpExecArray | null;
+  while ((tag = meta.exec(html))) {
+    if (!/\bname\s*=\s*["']lectern-size["']/i.test(tag[0])) continue;
+    const content = /\bcontent\s*=\s*["']\s*(\d+)\s*[x×]\s*(\d+)\s*["']/i.exec(tag[0]);
+    if (content) return { width: Number(content[1]), height: Number(content[2]) };
+  }
+  return {};
+}
+
 /** Infers the indentation used for top-level sections (whitespace after the last newline of a lead). */
 export function inferIndent(html: string, scan: ScanResult): string {
   const counts = new Map<string, number>();

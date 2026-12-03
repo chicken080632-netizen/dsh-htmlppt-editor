@@ -18,7 +18,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROUTE = '/lectern'
-const POST_ONLY = new Set(['/start', '/stop', '/decks'])
+const POST_ONLY = new Set(['/start', '/stop', '/decks', '/open'])
 const DEFAULT_PORT = 8765
 const PORT_SCAN = 40
 const READY_TIMEOUT = 20000
@@ -354,6 +354,79 @@ function collectDecks(root) {
   return found
 }
 
+// ---------------------------------------------------------------- 浏览器
+
+/**
+ * Chrome 放动画会掉帧、Edge 不会（同一份 HTML、同一个引擎，差在各自的 GPU/内存
+ * 策略）。编辑器是网页，自己换不了浏览器，所以由 Host 代劳：面板里选一个，这里用
+ * 它的可执行文件新开窗口。
+ */
+function browserCandidates() {
+  const list = []
+  const add = (id, name, paths) => {
+    const found = paths.find((p) => p && existsSync(p))
+    if (found) list.push({ id, name, path: found })
+  }
+  if (process.platform === 'win32') {
+    const pf = process.env.ProgramFiles ?? 'C:\\Program Files'
+    const pf86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
+    const local = process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local')
+    add('edge', 'Microsoft Edge', [
+      join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      join(local, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    ])
+    add('chrome', 'Google Chrome', [
+      join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    ])
+    add('firefox', 'Mozilla Firefox', [
+      join(pf, 'Mozilla Firefox', 'firefox.exe'),
+      join(pf86, 'Mozilla Firefox', 'firefox.exe'),
+    ])
+  } else if (process.platform === 'darwin') {
+    add('edge', 'Microsoft Edge', ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'])
+    add('chrome', 'Google Chrome', ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'])
+    add('firefox', 'Mozilla Firefox', ['/Applications/Firefox.app/Contents/MacOS/firefox'])
+  } else {
+    const dirs = (process.env.PATH ?? '').split(':')
+    const find = (bins) => bins.map((b) => dirs.map((d) => join(d, b)).find((p) => existsSync(p))).find(Boolean)
+    for (const [id, name, bins] of [
+      ['edge', 'Microsoft Edge', ['microsoft-edge', 'microsoft-edge-stable']],
+      ['chrome', 'Google Chrome', ['google-chrome', 'google-chrome-stable', 'chromium']],
+      ['firefox', 'Mozilla Firefox', ['firefox']],
+    ]) {
+      const hit = find(bins)
+      if (hit) list.push({ id, name, path: hit })
+    }
+  }
+  return list
+}
+
+/** 只允许打开本机这个编辑器；query 是 `?ws=local&deck=…` 这种尾巴。 */
+function editorUrl(query) {
+  if (!runtime.port) return null
+  const tail = typeof query === 'string' && query.startsWith('?') ? query : '?ws=local'
+  return `http://127.0.0.1:${runtime.port}/${tail}`
+}
+
+/** Opens `url` in the chosen browser ('' = the system default). */
+function openInBrowser(id, url) {
+  const known = id ? browserCandidates().find((b) => b.id === id) : null
+  if (id && !known) return { opened: false, error: `没找到这个浏览器：${id}` }
+  if (!id) {
+    const [cmd, args] = process.platform === 'win32'
+      ? ['cmd', ['/c', 'start', '', url]]
+      : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
+    spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+    return { opened: true }
+  }
+  const args = id === 'firefox' ? ['-new-window', url] : ['--new-window', url]
+  spawn(known.path, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+  return { opened: true }
+}
+
 // ------------------------------------------------------------------ 状态与路由
 
 function snapshot(settings) {
@@ -368,9 +441,11 @@ function snapshot(settings) {
     lectern: { found: Boolean(entry), entry: entry ?? null },
     /** 排查用：包根解析到哪、候选有哪些（面板把它摊在「服务日志」里）。 */
     package: { root: packageRoot(), candidates: packageRootCandidates() },
-    settings: { root: settings?.root ?? '', port: settings?.port ?? DEFAULT_PORT },
+    settings: { root: settings?.root ?? '', port: settings?.port ?? DEFAULT_PORT, browser: settings?.browser ?? '' },
+    browsers: browserCandidates().map(({ id, name }) => ({ id, name })),
   }
 }
+
 
 function json(res, status, body) {
   const text = JSON.stringify(body)
@@ -444,6 +519,24 @@ async function route(ctx, req, res) {
     }
     await writeSettings({ root })
     json(res, 200, { root, decks: collectDecks(root) })
+    return
+  }
+
+  if (method === 'POST' && path === '/open') {
+    const body = await readBody(req)
+    const url = editorUrl(body?.query)
+    if (!url) {
+      json(res, 409, { error: '编辑服务还没启动，先点「启动」。' })
+      return
+    }
+    const browser = typeof body?.browser === 'string' ? body.browser.trim() : ''
+    const result = openInBrowser(browser, url)
+    if (!result.opened) {
+      json(res, 400, { error: result.error ?? '打不开这个浏览器。' })
+      return
+    }
+    await writeSettings({ browser })
+    json(res, 200, { opened: true, url, browser })
     return
   }
 

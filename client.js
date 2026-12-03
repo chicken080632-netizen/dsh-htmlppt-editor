@@ -12,6 +12,12 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const PANEL_ID = 'lectern'
     const API = '/lectern'
+    // 宿主没回报探测结果时（比如宿主半片还是旧版本）也用这两个常见名字兜底，
+    // 打开失败会由 /open 回一句"打不开哪个浏览器"，不至于整条控件消失。
+    const KNOWN_BROWSERS = [
+      { id: 'edge', name: 'Microsoft Edge' },
+      { id: 'chrome', name: 'Google Chrome' },
+    ]
     // apply 拿到的 ctx 存在这里：组件里要用 uiWorkspace 弹宿主的目录选择器。
     let hostCtx = null
 
@@ -58,6 +64,9 @@ window.__ModuleLoader__.load({
 .lct-pill.is-ok { color: var(--dsw-alias-state-success-primary, #2fa36b); }
 .lct-pill.is-warn { color: var(--dsw-alias-state-warn-primary, #d99a1f); }
 .lct-hint { margin: 0; font-size: 12px; line-height: 1.65; color: var(--dsw-alias-label-secondary, #888); }
+.lct-browser { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12px; color: var(--dsw-alias-label-secondary, #888); }
+.lct-select { height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l2, #d0d0d0);
+  background: var(--dsw-alias-bg-layer-1, #fff); color: var(--dsw-alias-label-primary, #222); font: inherit; font-size: 12px; }
 .lct-note { padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.25)); border-radius: 10px; background: var(--dsw-alias-bg-layer-2, transparent); font-size: 13px; }
 .lct-note.is-error { color: var(--dsw-alias-state-error-primary, #d33); border-color: currentColor; }
 .lct-list { display: flex; flex-direction: column; }
@@ -107,6 +116,9 @@ window.__ModuleLoader__.load({
       const pollFailed = React.useRef(false)
       // 列表里点中的那份 deck ——「打开编辑器」优先用它，没有就用第一份。
       const [active, setActive] = React.useState('')
+      // 用哪个浏览器打开编辑器（'' = 系统默认）。Chrome 在这台机器上放 deck 的
+      // 动画会掉帧，所以允许换浏览器。
+      const [browser, setBrowser] = React.useState('')
 
       const refresh = React.useCallback(async () => {
         try {
@@ -128,6 +140,14 @@ window.__ModuleLoader__.load({
         const timer = setInterval(refresh, 4000)
         return () => clearInterval(timer)
       }, [refresh])
+
+      // 浏览器偏好跟着设置走一次（之后以面板里的选择为准）。
+      const browserSynced = React.useRef(false)
+      React.useEffect(() => {
+        if (browserSynced.current || !state || !state.settings) return
+        browserSynced.current = true
+        if (state.settings.browser) setBrowser(state.settings.browser)
+      }, [state])
 
       // 面板一打开就把目录里的 deck 列出来：否则「打开编辑器」没有可落脚的目标，
       // 用户点下去只能看到编辑器的欢迎页，以为入口丢了。
@@ -249,7 +269,22 @@ window.__ModuleLoader__.load({
           // panels=on：编辑器默认开在「安静房间」（没有缩略图/工具栏），链接必须显式要面板，
           // 否则用户看到的就是一屏没有入口的画面。
           const url = deck ? `${base}&deck=${encodeURIComponent(deck)}&panels=on` : `${base}&panels=on`
-          window.open(url, '_blank', 'noopener,noreferrer')
+          // 由 Host 代开：编辑器是网页，自己换不了浏览器，而 Chrome 在这台机器上放
+          // deck 的动画会掉帧（同一份 HTML 在 Edge 里是流畅的）。
+          let opened = false
+          try {
+            const query = deck ? `?ws=local&deck=${encodeURIComponent(deck)}&panels=on` : '?ws=local&panels=on'
+            await api('/open', { browser, query })
+            opened = true
+            if (browser && state && state.settings && state.settings.browser !== browser) {
+              setState({ ...state, settings: { ...state.settings, browser } })
+            }
+          } catch (err) {
+            // Host 打不开（没装那个浏览器、权限被拦）：退回本页的 window.open。
+            setNotice(t(`用 ${browser || '默认浏览器'} 打开失败，改用当前浏览器：${err.message}`,
+              `Could not open ${browser || 'the browser'}: ${err.message} — opening here instead.`))
+          }
+          if (!opened) window.open(url, '_blank', 'noopener,noreferrer')
           if (!deck) {
             setNotice(t('编辑器已经打开，但它还没拿到具体哪份 deck：在列表里点一份再试。',
               'The editor opened without a deck — pick one from the list and try again.'))
@@ -261,6 +296,7 @@ window.__ModuleLoader__.load({
 
       const running = Boolean(state && state.running)
       const found = Boolean(state && state.lectern && state.lectern.found)
+      const browsers = (state && state.browsers) || []
       const decksOnly = decks.filter(row => row.deck)
       const others = decks.filter(row => !row.deck)
 
@@ -365,6 +401,17 @@ window.__ModuleLoader__.load({
             h('div', { className: 'lct-row' },
               h(Pill, { tone: running ? 'ok' : null }, running ? `127.0.0.1:${state.port}` : t('未运行', 'Not running')),
               h(Pill, { tone: found ? null : 'warn' }, found ? t('已找到编辑器', 'Editor found') : t('编辑器缺失', 'Editor missing')),
+              h('label', { className: 'lct-browser' },
+                h('span', null, t('用哪个浏览器打开', 'Open in')),
+                h('select', {
+                  className: 'lct-select',
+                  value: browser,
+                  onChange: (e) => setBrowser(e.target.value),
+                },
+                  h('option', { value: '' }, t('系统默认', 'System default')),
+                  (browsers.length > 0 ? browsers : KNOWN_BROWSERS).map(b => h('option', { key: b.id, value: b.id }, b.name)),
+                ),
+              ),
             ),
             found ? null : h('p', { className: 'lct-hint' }, t(
               '包里自带的编辑器不见了（editor/cli/index.js）。重装一次本插件即可，不用去装 lectern-editor。',

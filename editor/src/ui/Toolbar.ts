@@ -90,6 +90,7 @@ export class Toolbar {
         this.btn('code', 'code', null, 'Slide HTML', () => app.panels.toggle('html')),
         this.btn('ainotes', 'sparkle', null, 'All notes for AI in this deck', () => app.panels.toggle('ai')),
         this.btn('inspector', 'inspector', null, 'Show/hide inspector', () => app.toggle('inspector')),
+        this.btn('anim', 'anim', null, 'Animation room — watch and step through what animates here', () => app.toggleAnimMode()),
         this.btn('quiet', 'quiet', null, 'Quiet mode — hide the panels, keep the compass (Q)', () => app.toggleQuiet()),
       ),
       sep(),
@@ -132,6 +133,7 @@ export class Toolbar {
     set('navigator', true, app.visible.navigator);
     set('map', has, app.map.visible);
     set('quiet', true, app.quiet);
+    set('anim', has, app.animMode);
     set('inspector', true, app.visible.inspector);
     set('notes', has, app.panels.visible && app.panels.tab === 'notes');
     set('code', has, app.panels.visible && app.panels.tab === 'html');

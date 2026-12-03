@@ -1,5 +1,5 @@
 /* Lectern editor chrome. Off-white by default; click the background for the dark room.
-   Colours are tokens only — the dark theme below redefines them and nothing else. */
+ Colours are tokens only - the dark theme below redefines them and nothing else. */
 
 :root {
   color-scheme: light;
@@ -83,9 +83,12 @@ a { color: var(--accent); }
 
 /* Keyboard focus: one visible ring everywhere in the editor chrome (the deck iframe has its own styles). */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.lec-navigator:focus-visible, .lec-overlay:focus-visible, .lec-insp-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* The canvas is given the keyboard when a deck opens; that is not a Tab, so it gets no ring. */
-.lec-overlay[data-quiet-focus]:focus-visible { outline: none; }
+.lec-navigator:focus-visible, .lec-insp-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* The canvas is different from the chrome around it: it takes the keyboard as soon as a deck opens and
+ keeps it for the arrow keys, so a ring there is not "this is where you are" - it is a permanent 2px
+ frame around the slide, in every state. It never paints one; the selection box and the hover outline
+ already say what is going on. Stated last and explicitly, so nothing above can reintroduce it. */
+.lec-overlay:focus-visible { outline: none; }
 
 /* ---------------------------------------------------------------- toolbar */
 .lec-toolbar {
@@ -160,7 +163,7 @@ a { color: var(--accent); }
 .lec-h-sw { left: 0; top: 100%; } .lec-h-w { left: 0; top: 50%; }
 .lec-rotate { left: 50%; top: -22px; width: 11px; height: 11px; border-radius: 50%; cursor: grab; }
 .lec-rotate::after { content: ""; position: absolute; left: 50%; top: 100%; width: 1.5px; height: 12px; background: var(--accent); transform: translateX(-50%); }
-/* Touch/stylus: a 24px hit area around each handle (WCAG 2.5.8). Not for a mouse — on a one-line heading it would swallow the move target. */
+/* Touch/stylus: a 24px hit area around each handle (WCAG 2.5.8). Not for a mouse - on a one-line heading it would swallow the move target. */
 @media (pointer: coarse) {
   .lec-handle::before { content: ""; position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; transform: translate(-50%, -50%); }
 }
@@ -403,8 +406,8 @@ textarea.lec-field { height: auto; padding: 6px 7px; resize: vertical; font-fami
 
 /* ----------------------------------------------------- the editor's furniture */
 /* Bottom left: where you are (compass) and where you can go (map, present, notes).
-   Bottom right: the page number and one button that summons the tools. It sits above
-   the map overlay — this is the editor's furniture, and it belongs in every view. */
+ Bottom right: the page number and one button that summons the tools. It sits above
+ the map overlay - this is the editor's furniture, and it belongs in every view. */
 #app { position: relative; }
 .lec-quietbar, .lec-counter {
   position: absolute; bottom: 12px; z-index: 650; display: flex; align-items: center;
@@ -478,15 +481,15 @@ textarea.lec-field { height: auto; padding: 6px 7px; resize: vertical; font-fami
 .lec-tools-rule { width: 1px; align-self: stretch; background: var(--line); margin: 2px 3px; }
 
 /* ------------------------------------------------------------- quiet mode */
-/* Nothing but the slide — and, at the edges, the slides either side of it.
-   Hold space (.lec-peek) to bring the panels back. */
+/* Nothing but the slide - and, at the edges, the slides either side of it.
+ Hold space (.lec-peek) to bring the panels back. */
 .lec-quiet .lec-toolbar, .lec-quiet .lec-navigator, .lec-quiet .lec-inspector, .lec-quiet .lec-status { display: none; }
 .lec-quiet.lec-peek .lec-toolbar { display: flex; }
 .lec-quiet.lec-peek .lec-navigator { display: block; }
 .lec-quiet.lec-peek .lec-inspector { display: flex; }
 .lec-quiet.lec-peek .lec-status { display: flex; }
 /* The slide gives up a little room so more of its neighbours shows: the peeks
-   grow with whatever space is left around it. */
+ grow with whatever space is left around it. */
 .lec-quiet .lec-stage-wrap { background-image: none; padding: 2% 11%; }
 .lec-quiet .lec-center { overflow: hidden; }
 
@@ -606,8 +609,7 @@ textarea.lec-field { height: auto; padding: 6px 7px; resize: vertical; font-fami
 
 
 /* The format dock (src/ui/FormatBar.ts): pinned to the top centre of the canvas. One row shows at
-   a time — typography while the text tool is open, object styles while something is selected —
-   so new controls can be appended to a row without the dock ever outgrowing the canvas. */
+ a time  - ypography while the text tool is open, object styles while something is selected - so new controls can be appended to a row without the dock ever outgrowing the canvas. */
 .lec-formatbar {
   position: fixed; left: 0; top: 0; z-index: 640; display: flex; align-items: center;
   max-width: min(96vw, 1180px); padding: 5px 7px; background: var(--panel);
@@ -645,3 +647,57 @@ textarea.lec-field { height: auto; padding: 6px 7px; resize: vertical; font-fami
   font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim);
   border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px; white-space: nowrap;
 }
+
+
+/* ------------------------------------------------------------ the animation room */
+/* A column of the shell, beside the canvas — the same place the inspector takes. */
+.lec-anim-panel { box-sizing: border-box;
+  flex: 0 0 300px; width: 300px; min-height: 0;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 12px 16px;
+  background: var(--panel); border-left: 1px solid var(--line);
+  font-size: 12px; color: var(--text-soft); overflow-y: auto;
+}
+.lec-anim-panel[hidden] { display: none; }
+.lec-anim-panel .lec-anim-head { display: flex; align-items: center; gap: 6px; }
+.lec-anim-panel .lec-anim-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.lec-anim-panel .lec-anim-count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.lec-anim-hint { margin: 0 0 2px; color: var(--text-dim); line-height: 1.45; }
+.lec-anim-panel .lec-anim-list {
+  display: flex; flex-direction: column; gap: 6px; min-height: 0;
+  overflow-y: auto; scrollbar-width: thin;
+}
+.lec-anim-chip {
+  display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto;
+  gap: 2px 8px; align-items: center; width: 100%;
+  padding: 7px 9px; text-align: left;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2);
+  color: var(--text-soft); font: inherit; cursor: pointer;
+}
+.lec-anim-chip:hover { border-color: var(--text-dim); }
+.lec-anim-chip.lec-active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.lec-anim-step {
+  grid-row: 1 / span 2;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 999px;
+  background: var(--btn-active); color: var(--active-ink);
+  font-size: 10.5px; font-variant-numeric: tabular-nums;
+}
+.lec-anim-chip[data-kind="fragment"] .lec-anim-step { background: var(--accent); color: #fff; }
+.lec-anim-effect { color: var(--text); font-weight: 500; }
+.lec-anim-what { color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lec-anim-none { color: var(--text-dim); }
+.lec-anim-playall { flex: 0 0 auto; }
+
+/* The room itself: the navigator steps aside, the inspector's column becomes the list. */
+#app.lec-animmode .lec-navigator,
+#app.lec-animmode .lec-inspector { display: none; }
+#app.lec-animmode .lec-formatbar { display: none !important; }
+#app.lec-animmode .lec-stage-frame { pointer-events: none; }
+#app.lec-animmode .lec-panels { display: none; }
+
+/* While a presentation is open, this tab's live decks compete with it for the
+   same compositor: nine iframes, each running the deck's own WebGL backdrop.
+   Out of the rendering tree they get no frames at all. */
+#app.lec-presenting .lec-stage-frame,
+#app.lec-presenting .lec-thumb-wrap iframe { display: none; }

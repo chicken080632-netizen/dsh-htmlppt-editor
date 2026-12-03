@@ -36,6 +36,7 @@ import { Panels } from '../ui/Panels';
 import { ThumbnailRenderer } from '../ui/Thumbnails';
 import { Toolbar } from '../ui/Toolbar';
 import { FormatBar } from '../ui/FormatBar';
+import { AnimPanel } from '../ui/AnimPanel';
 import { FsaWorkspace, fsaSupported, forgetRecent, listRecents, rememberRecent, type RecentEntry } from '../workspace/fsa';
 import { HttpWorkspace } from '../workspace/http';
 import { MemoryWorkspace } from '../workspace/memory';
@@ -55,6 +56,7 @@ export class App {
   readonly navigator: Navigator;
   readonly inspector: Inspector;
   readonly formatbar: FormatBar;
+  readonly animPanel: AnimPanel;
   readonly panels: Panels;
   readonly thumbs: ThumbnailRenderer;
   readonly compass: Compass;
@@ -74,6 +76,12 @@ export class App {
    *  fork (the panels are the point of opening the editor from DSH), remembered, and toggleable with Q.
    *  `?panels=on|off` in the URL overrides it once (the plugin's panel asks for panels). */
   quiet = localStorage.getItem('lectern:quiet') === 'on';
+  /**
+   * The animation room. Animated slides repaint the whole slide every frame, so
+   * the editor holds them still while you work and only lets them run here —
+   * a room with one job, where nothing can be typed or dragged.
+   */
+  animMode = false;
   private els: { navigator: HTMLElement; stageWrap: HTMLElement; stage: HTMLElement; inspector: HTMLElement; status: HTMLElement; msg: HTMLElement; pos: HTMLElement; path: HTMLElement; welcome: HTMLElement; loading: HTMLElement; dropzone: HTMLElement; compass: HTMLElement; bar: HTMLElement; counter: HTMLElement; center: HTMLElement; map: HTMLElement };
   private toastEl: HTMLElement | null = null;
   /** Last-modified times of the deck's files as we last read or wrote them. */
@@ -136,6 +144,10 @@ export class App {
     this.navigator = new Navigator(this, navigatorEl);
     this.inspector = new Inspector(this, inspectorEl);
     this.formatbar = new FormatBar(this);
+    this.animPanel = new AnimPanel(this);
+    // The animation list is a column of the shell, not an overlay: it takes room
+    // beside the canvas, so it never covers the slide whose motion it lists.
+    center.parentElement?.append(this.animPanel.el);
     if (this.quiet) root.classList.add('lec-quiet');
     document.documentElement.classList.toggle('lec-dark', this.dark);
     this.wireEditorEvents();
@@ -373,6 +385,10 @@ export class App {
       }
       this.themeClasses = discoverThemeClasses(this.editor.stage.doc);
       this.fonts = discoverFontFamilies(this.editor.stage.doc);
+      // The editor is a canvas: slides arrive in their finished state and stay
+      // still while you work. Animation belongs to Present, where the deck runs
+      // on its own. The strip can turn it on here for a preview.
+      this.editor.stage.setPlayEntrances(false);
       this.thumbs.invalidate();
       document.title = `${doc.info.title} — Lectern`;
       this.els.path.textContent = `${ws.name} / ${deckPath}`;
@@ -388,6 +404,7 @@ export class App {
       // After the "opened" toast has gone: two things on the same spot is noise.
       window.setTimeout(() => { this.tips.show('note'); this.tips.show('panels'); }, 2500);
       this.inspector.render();
+      this.animPanel.render();
       this.panels.update();
       this.toolbar.update();
       this.updateStatus();
@@ -593,13 +610,49 @@ export class App {
           if (!w) { this.toast('The browser blocked the presentation window.', 'error'); return; }
           w.document.open(); w.document.write(html); w.document.close();
           w.location.hash = hash;
+          this.parkForPresenting(w);
         })();
         return;
       }
-      window.open(this.workspace!.urlFor(this.deckPath) + hash, '_blank');
+      this.parkForPresenting(window.open(this.workspace!.urlFor(this.deckPath) + hash, '_blank'));
     };
     if (this.editor.doc.dirty) void this.save().then((ok) => { if (ok) open(); });
     else open();
+  }
+
+  /**
+   * A presentation is the same deck in a second tab, so whatever this tab keeps
+   * rendering is pure competition: the canvas iframe and one iframe per thumbnail
+   * are all live documents — a deck with a WebGL backdrop runs that backdrop nine
+   * times. While the presented window is up those iframes are taken out of the
+   * rendering tree (Display:none iframes get no frames at all), and put back when
+   * it goes away or this window is focused again.
+   */
+  private parked: Window | null = null;
+  private parkTimer: number | null = null;
+
+  private parkForPresenting(win: Window | null): void {
+    this.root.classList.add('lec-presenting');
+    if (this.parkTimer !== null) window.clearInterval(this.parkTimer);
+    if (!win) return;
+    this.parked = win;
+    this.parkTimer = window.setInterval(() => {
+      if (this.parked && !this.parked.closed) return;
+      if (this.parkTimer !== null) window.clearInterval(this.parkTimer);
+      this.parkTimer = null;
+      this.parked = null;
+      this.unparkAfterPresenting();
+    }, 500);
+  }
+
+  private unparkAfterPresenting(): void {
+    if (!this.root.classList.contains('lec-presenting')) return;
+    this.root.classList.remove('lec-presenting');
+    // The stage was out of the layout tree; measure it again before anyone
+    // relies on its size.
+    this.editor.stage.fit(this.zoom);
+    this.navigator.fitThumbs();
+    this.neighbours.update();
   }
 
   // ---------------------------------------------------------------- images
@@ -698,12 +751,36 @@ export class App {
     this.tools.setOpen(false);
     // The dock lives in the quiet room only: entering or leaving re-decides whether it belongs.
     this.formatbar.render();
+    this.animPanel.render();
     if (this.visible.navigator) this.navigator.fitThumbs();
     // The stage is inset in quiet mode: measure the neighbours after it re-fits.
     requestAnimationFrame(() => requestAnimationFrame(() => this.neighbours.update()));
   }
 
   toggleQuiet(): void { this.setQuiet(!this.quiet); }
+
+  /**
+   * The animation room: the canvas on the left, the list of what animates on the
+   * right, and the deck's motion actually allowed to run. Everything you can
+   * *change* lives elsewhere — an animated slide is the one thing you cannot
+   * work on without the machine fighting you.
+   */
+  setAnimMode(on: boolean): void {
+    if (this.animMode === on) return;
+    this.animMode = on;
+    this.root.classList.toggle('lec-animmode', on);
+    // Leaving a text edit, a drag or a selection behind on the way in: nothing here is editable.
+    this.editor.endTextEdit();
+    this.editor.clearSelection();
+    this.editor.stage.setPlayEntrances(on);
+    if (on) this.panels.hide();
+    this.toolbar.update();
+    this.animPanel.render();
+    if (this.visible.navigator) this.navigator.fitThumbs();
+    requestAnimationFrame(() => requestAnimationFrame(() => this.neighbours.update()));
+  }
+
+  toggleAnimMode(): void { this.setAnimMode(!this.animMode); }
 
   /** Anchors for the tips. */
   barRect(): DOMRect { return this.els.bar.getBoundingClientRect(); }
@@ -804,24 +881,17 @@ export class App {
    * The first real key or click settles it, and from then on :focus-visible decides.
    */
   private focusCanvasQuietly(): void {
-    const el = this.editor.overlay.el;
-    el.dataset.quietFocus = '';
-    el.focus({ preventScroll: true });
-    const wake = () => {
-      delete el.dataset.quietFocus;
-      window.removeEventListener('keydown', wake, true);
-      window.removeEventListener('pointerdown', wake, true);
-    };
-    window.addEventListener('keydown', wake, true);
-    window.addEventListener('pointerdown', wake, true);
+    // The canvas never paints a focus ring (see `.lec-overlay:focus-visible` in editor.css), so this is
+    // just "give the arrow keys somewhere to land" — no modality bookkeeping to undo later.
+    this.editor.overlay.el.focus({ preventScroll: true });
   }
 
   // ---------------------------------------------------------------- events
 
   private wireEditorEvents(): void {
     const ed = this.editor;
-    ed.on('selection', () => { this.inspector.render(); this.toolbar.update(); this.formatbar.render(); if (ed.selection().length) this.tips.show('select'); });
-    ed.on('slide', () => { if (ed.current.sub !== null) this.tips.show('stack'); this.navigator.updateCurrent(); this.compass.update(); this.neighbours.update(); this.map.updateCurrent(); this.inspector.render(); this.formatbar.render(); this.panels.update(); this.updateStatus(); });
+    ed.on('selection', () => { this.inspector.render(); this.toolbar.update(); this.formatbar.render(); this.animPanel.render(); if (ed.selection().length) this.tips.show('select'); });
+    ed.on('slide', () => { if (ed.current.sub !== null) this.tips.show('stack'); this.navigator.updateCurrent(); this.compass.update(); this.neighbours.update(); this.map.updateCurrent(); this.inspector.render(); this.formatbar.render(); this.animPanel.render(); this.panels.update(); this.updateStatus(); });
     ed.on('change', ({ tops, label }) => {
       if (tops === null || label === 'Add slide' || label === 'Delete slide' || label === 'Move slide' || label === 'restore' || label === 'Duplicate slide') {
         this.navigator.render();
@@ -835,15 +905,19 @@ export class App {
       this.neighbours.invalidate();
       this.inspector.render();
       this.formatbar.render();
+      this.animPanel.render();
       this.panels.update();
       this.toolbar.update();
       this.tools.update();
       this.updateStatus();
     });
     ed.on('history', () => { this.toolbar.update(); this.tools.update(); this.updateStatus(); this.scheduleAutosave(); if (this.autosave && ed.doc.dirty) this.tips.show('autosave'); });
-    ed.on('textmode', (on) => { this.toolbar.update(); this.formatbar.render(); if (!on) this.scheduleAutosave(); });
+    ed.on('textmode', (on) => { this.toolbar.update(); this.formatbar.render(); this.animPanel.render(); if (!on) this.scheduleAutosave(); });
     ed.on('geometry', () => this.inspector.updateGeometry());
     ed.on('message', (m) => this.setMessage(m.text, m.kind === 'error' ? 'error' : 'info'));
+    // A deck that paginates itself counts its slides once, at load: write the new
+    // structure out, then let it start over so its navigation matches the file again.
+    ed.on('restructure', (ref) => { void this.restructureAndReload(ref); });
     ed.onTextKey = (ev) => this.handleTextKey(ev);
     // Keyboard shortcuts also arrive from inside the iframe (when it has focus).
     ed.stage.keyHandler = (ev) => { if (!ed.textSession) this.handleKey(ev); };
@@ -853,6 +927,19 @@ export class App {
       ed.stage.doc.addEventListener('keyup', (ev) => { if ((ev as KeyboardEvent).key === ' ') this.root.classList.remove('lec-peek'); });
       ed.stage.doc.addEventListener('selectionchange', () => { if (ed.textSession) { this.toolbar.update(); this.formatbar.render(); } });
     });
+  }
+
+  /**
+   * Saves, then re-opens the deck page. Only for decks we merely navigate: they
+   * hold their own slide count, so the file has to be current before they re-read it.
+   */
+  private async restructureAndReload(ref: { top: number; sub: number | null }): Promise<void> {
+    if (!this.workspace || !this.editor.ready) return;
+    if (!(await this.save({ auto: true }))) {
+      this.setMessage('Could not save, so the deck still counts the old slides. Reload it from the Deck panel once saved.', 'error');
+      return;
+    }
+    await this.editor.reloadStage(ref);
   }
 
   private wireGlobalEvents(): void {
@@ -872,7 +959,9 @@ export class App {
     window.addEventListener('keyup', (ev) => { if (ev.key === ' ') unpeek(); });
     window.addEventListener('blur', unpeek);
     window.addEventListener('paste', (ev) => this.handlePaste(ev));
-    window.addEventListener('resize', () => { this.setZoom(this.zoom); this.navigator.fitThumbs(); this.compass.render(); this.map.fit(); this.neighbours.update(); });
+    window.addEventListener('resize', () => { this.setZoom(this.zoom); this.navigator.fitThumbs(); this.compass.render(); this.map.fit(); this.neighbours.update(); this.animPanel.render(); });
+    // Coming back to this tab means the presentation no longer needs the room.
+    window.addEventListener('focus', () => { this.unparkAfterPresenting(); });
     window.addEventListener('beforeunload', (ev) => {
       if (this.editor.ready && this.editor.doc.dirty && this.workspace?.kind !== 'memory') { ev.preventDefault(); ev.returnValue = ''; }
     });
@@ -934,6 +1023,7 @@ export class App {
       stop(); closeMenus(); this.tips.dismiss();
       // The quiet room hides every button, so Escape is the way out of it.
       if (this.map.visible) this.map.hide();
+      else if (this.animMode) this.setAnimMode(false);
       else if (this.panels.visible) this.panels.hide();
       else if (ed.selection().length) ed.clearSelection();
       else if (this.quiet) this.setQuiet(false);

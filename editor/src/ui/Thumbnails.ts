@@ -7,6 +7,7 @@
 
 import type { Editor } from '../app/Editor';
 import type { SlideRef } from '../stage/Stage';
+import { FINAL_CSS, revealFinalState } from '../stage/finalState';
 
 export class ThumbnailRenderer {
   private headCache: string | null = null;
@@ -37,6 +38,8 @@ export class ThumbnailRenderer {
       html, body { margin: 0; width: ${width}px; height: ${height}px; overflow: hidden; }
       .lec-slides > section { display: ${escapeAttr(stage.plainConventions.display)} !important; opacity: 1 !important; visibility: visible !important; transition: none !important; }
       .lec-slides section .fragment { visibility: visible !important; opacity: 1 !important; transform: none !important; }
+      .lec-slides section [data-anim] { opacity: 1 !important; transform: none !important; }
+      ${FINAL_CSS}
       .lec-slides section aside.notes { display: none !important; }
       [data-ai-note] { display: block !important; background: #fff3a8; border: 1px solid #e2c34e; border-radius: 6px; padding: 10px; font: 600 0.58em/1.35 sans-serif; color: #4a3a00; box-sizing: border-box; min-height: 2em; }
       [data-ai-note="done"] { background: #dff5dc; border-color: #7cc47a; color: #1f4d24; }
@@ -49,6 +52,7 @@ export class ThumbnailRenderer {
       .reveal .slides { position: absolute; left: 0; top: 0; width: ${width}px; height: ${height}px; margin: 0; transform: none !important; zoom: 1; overflow: hidden; pointer-events: none; }
       .reveal .slides > section, .reveal .slides > section > section { display: block !important; visibility: visible !important; opacity: 1 !important; position: absolute; left: 0; width: 100%; transform: none !important; transition: none !important; }
       .reveal .slides section .fragment { visibility: visible !important; opacity: 1 !important; transform: none !important; }
+      ${FINAL_CSS}
       .reveal .slides section aside.notes { display: none !important; }
       [data-ai-note] { display: block !important; background: #fff3a8; border: 1px solid #e2c34e; border-radius: 6px; padding: 10px; font: 600 0.58em/1.35 sans-serif; color: #4a3a00; box-sizing: border-box; }
       [data-ai-note="done"] { background: #dff5dc; border-color: #7cc47a; color: #1f4d24; }
@@ -111,6 +115,16 @@ export class ThumbnailRenderer {
         `<div class="lec-bg" style="${escapeAttr(bg)}"></div>${clone.outerHTML}</div></div></body></html>`;
     }
     iframe.srcdoc = html;
+    // The live DOM only holds the *current* slide in its finished state; every other
+    // slide is still waiting for its own animation. Settle the copy the way the canvas
+    // does, after its stylesheets have loaded, so thumbnails show the slide as it ends.
+    iframe.onload = () => {
+      const win = iframe.contentWindow;
+      const section = win?.document.querySelector('section');
+      if (win && section) {
+        try { revealFinalState(win, section); } catch { /* a thumbnail is not worth throwing over */ }
+      }
+    };
   }
 }
 

@@ -32,6 +32,12 @@ export interface EditorEvents {
   geometry: void;
   /** A user-facing message. */
   message: { text: string; kind: 'info' | 'error' };
+  /**
+   * The slides themselves changed (added, deleted, moved). A deck that
+   * paginates itself must be re-opened to count them again; the app saves
+   * first, then calls `reloadStage`.
+   */
+  restructure: SlideRef;
 }
 
 type Listener<T> = (payload: T) => void;
@@ -132,7 +138,7 @@ export class Editor implements InteractionHost {
       this.doc.insertSlide(index, html);
       this.stage.insertLiveSection(index);
     }, { deck: true });
-    this.goTo({ top: index, sub: null });
+    this.afterStructuralEdit({ top: index, sub: null });
     return index;
   }
 
@@ -165,7 +171,7 @@ export class Editor implements InteractionHost {
         this.doc.removeSlide(idx);
         this.stage.removeLiveSection(idx);
       }, { deck: true });
-      if (this.doc.length) this.goTo({ top: Math.min(idx, this.doc.length - 1), sub: null });
+      if (this.doc.length) this.afterStructuralEdit({ top: Math.min(idx, this.doc.length - 1), sub: null });
       else { this.clearSelection(); this.emit('slide', this.current); this.refreshOverlay(); }
     } else {
       const { top, sub } = ref;
@@ -190,7 +196,34 @@ export class Editor implements InteractionHost {
       this.doc.moveSlide(from, to);
       this.stage.moveLiveSection(from, to);
     }, { deck: true });
-    this.goTo({ top: to, sub: null });
+    this.afterStructuralEdit({ top: to, sub: null });
+  }
+
+  /**
+   * Called after the slides themselves changed (added, deleted, moved). Decks we
+   * only navigate — the ones that paginate themselves — hold their own slide
+   * count, so re-open the page and let them count again; that also re-runs the
+   * driver detection on the new DOM. Everything else just goes to the slide.
+   */
+  private afterStructuralEdit(ref: SlideRef): void {
+    if (this.stage.external) { this.emit('restructure', ref); return; }
+    this.goTo(ref);
+  }
+
+  /** Re-opens the deck page and lands on `ref` (clamped). */
+  async reloadStage(ref: SlideRef = this.current): Promise<void> {
+    if (!this.stage.reloadable) return;
+    const top = Math.min(ref.top, Math.max(0, this.doc.length - 1));
+    this.clearSelection();
+    try {
+      await this.stage.reload();
+    } catch (err) {
+      this.emit('message', { text: `Could not reload the deck: ${(err as Error).message}`, kind: 'error' });
+      return;
+    }
+    this.goTo({ top, sub: ref.sub });
+    this.emit('slide', this.current);
+    this.refreshOverlay();
   }
 
   /** Reorders a sub-slide within its stack. */

@@ -17,7 +17,7 @@
  * a save (`rebase`).
  */
 
-import { inferIndent, isRevealDeck, scanDeck, scanFragment, scanRevealSize, type ScanResult } from './scan';
+import { inferIndent, isRevealDeck, scanDeck, scanFragment, scanPlainSize, scanRevealSize, type ScanResult } from './scan';
 
 export interface SlideRecord {
   /** The `<section>` element inside `doc`. */
@@ -123,7 +123,7 @@ export class DeckDocument {
     }
 
     const kind = isRevealDeck(text) ? 'reveal' : 'plain';
-    const size = kind === 'reveal' ? scanRevealSize(text) : {};
+    const size = kind === 'reveal' ? scanRevealSize(text) : scanPlainSize(text);
     this.info = {
       title: this.doc.title || 'Untitled deck',
       width: size.width ?? (kind === 'reveal' ? 960 : 1280),

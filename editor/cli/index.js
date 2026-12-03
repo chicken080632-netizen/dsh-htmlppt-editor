@@ -147,12 +147,17 @@ const workspace = createWorkspaceHandler(rootDir, deckFile, (m) => console.log('
 // browser: if a future change ever reached for a CDN, the page would fail instead of
 // quietly needing the network. It governs the editor's own pages, not the deck files
 // under /fs/local/ — someone's slides may legitimately point wherever they like.
+//
+// One exception, and only for content the deck brings: slide thumbnails are `srcdoc`
+// iframes, which inherit this policy and therefore block a deck's webfonts and remote
+// images even though the deck page itself is allowed to load them. Those three
+// directives accept https so a thumbnail looks like the slide it stands for.
 const EDITOR_CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' blob:",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
+  "style-src 'self' 'unsafe-inline' https:",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data: https:",
   "media-src 'self' data: blob:",
   "connect-src 'self' data: blob:",
   "frame-src 'self' data: blob:",

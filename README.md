@@ -36,6 +36,16 @@
    > 选中整块的排版右侧 Inspector 里也有；坞是给"随手调一下"用的，位置固定不挡手。
    > 到了正常模式（有面板）坞会自动收起来 —— 两边都能改同一个属性，同时出现只会让人犹豫改的是哪一个。
 
+6. **动画房间** —— 点工具栏的动画按钮（安静模式按钮左边那个），编辑器切成"只编辑动画"的房间：左侧画布、右侧一列**这一页有哪些动画**，按播放顺序编号：
+   - `1 entrance div · There is only one rule` —— 效果名 + 元素类型 + 开头一段文字，一眼能对上幻灯片上的东西；
+   - 认三种来源：deck 自己的 `data-anim` 入场标记、reveal 的 `class="fragment"`（按 `data-fragment-index` 排序，带 `fade-left` 之类时显示 `fragment · fade-left`）、以及元素上直接挂的 CSS `animation`；
+   - 点某一行就在画布上选中那个元素并**当场播它一次**，让你确认"指的是谁"；`Play slide` 从这一页开头整段重播；
+   - 这个房间里**画布不接点击、不能拖、不能改字**，选中靠右侧那些行；Esc 退出；
+   - 动画**只在这个房间里跑**。
+8. **用哪个浏览器打开** —— 面板「3 · 编辑服务」右下角可以选「系统默认 / Edge / Chrome」，选了之后「打开编辑器」会用那个浏览器新开一个窗口（同一条 `127.0.0.1` 地址，不是另起服务）。原因很实在：同一份 deck 在 Chrome 里放动画掉帧、在 Edge 里是流畅的，编辑器自己换不了浏览器，只能由插件代开。`Present` 按钮仍在你当前这个浏览器里开会话，想让演示也流畅，就在 Edge 里开编辑器。
+
+7. **编辑时动画是暂停的** —— 编辑器是画布，不是放映：日常编辑时 deck 的入场动画被按住（CSS 动画靠 `lec-no-anim` 关掉，脚本起的动画靠 `cancel()` 掐掉），切页直接给终态，这也是切页不再卡的原因。动画只在 **动画房间** 和 **Present**（deck 自己的页面）里播。
+
 面板里的开／关只控制**编辑服务**这一层；插件本身的启用停用在「插件」页。
 
 ## 能改什么、不能改什么
@@ -93,6 +103,7 @@ npm run build   # 类型检查 + 构建 → editor/dist，同时刷新 Lectern.h
 
 | 版本 | 变化 |
 | --- | --- |
+| 1.1.2 | 新增**动画房间**：工具栏切到「只编辑动画」，画布在左、本页动画清单在右，逐行走查并当场重播，画布在其中不接点击；日常编辑时 deck 的入场动画一律按住（CSS + 脚本两路），切页不再卡。顺带修掉两处自己造成的问题：终态标记改成 `lec-final` 类（原先直接写 inline `transform/opacity`，会被编辑路径写回 deck，压住动画、并让缩略图只剩背景）；缩略图现在对每一页都跑一次终态。 |
 | 1.1.1 | 修安装失败：发布包里不再带 `editor/package.json` 与 `editor/package-lock.json`（那是上游 Lectern 自己的清单，名字是 `lectern-editor`、没有 `dsh` 字段，部分安装路径会把它当成包根来读，于是报“这个包没有声明组合包：declares no `dsh.bundle`”）；清单里去掉 `dsh.client.immediately`，与已验证可安装的插件保持一致。编辑器本身没有改动。 |
 | 1.1.0 | 改名 `dsh-lectern-panel` → `dsh-htmlppt-editor`（侧栏入口改叫「HTML PPT 编辑器」；设置文件迁到 `dsh-htmlppt-editor.json`，旧文件仍可读）。编辑器默认改成**有面板**的房间，`?panels=on/off` 可指定，`Esc` 退出安静房间。新增**顶部格式坞**（只在安静房间出现）：文字排版与对象排版两行，改完 `Ctrl+S` 落盘。修复明亮房间里 Inspector 当前标签、面包屑、菜单、棋盘格直接用暗房色导致"看不见"的问题。面板「打开编辑器」保证落到编辑器并带上 deck，面板一打开就自动扫描。 |
 | 1.0.1 | 目录选择改用系统文件夹选择器（`uiWorkspace.pickDirectory`），保留手动输入路径。 |
@@ -110,12 +121,8 @@ A DeepSeek Harness sidebar panel for editing AI-generated HTML slide decks in th
 
 In the **quiet room** (press `Q`, or load with `&panels=off`) a **format dock** sits at the top of the canvas, centred and only as wide as its contents, appearing only when there is
 something to format:
-- while words are selected in the text tool it shows the text row — font, size, weight, bold / italic / underline /
-  strike, colour, line height, letter spacing, alignment, clear formatting. `Esc` or `Ctrl+S` commits into the source as
-  an inline `<span style="…">`, undoably.
-- while an element is selected it shows the object row — a badge naming the selection (`Box`, `Button`, `Heading` …)
-  plus width, height, radius, padding, fill, text colour, border width and colour, opacity, each colour with a `✕` to
-  clear it. Also `Ctrl+S`, also undoable.
+- while an element is selected it shows the object row — a badge naming the selection (`Box`, `Heading`, `Button`…) and its size, radius, padding, border, fill, text colour and opacity, all undoable;
+- the animation room (**Animations** in the toolbar) is its own room: the canvas on the left, this slide's animations listed on the right in play order (`1 entrance div · …`), each row selecting its element and replaying it once, `Play slide` for the whole page. The canvas there takes no clicks — nothing in that room is editable — and Escape leaves. The deck's own motion runs **only** in that room and in Present; while you edit, entrances are held still (CSS through `lec-no-anim`, script-driven ones cancelled), which is also why moving between slides stopped being slow.
 
 Open the Plugins page in DSH, choose **Add plugin**, type the package name `dsh-htmlppt-editor` and install. If your DSH build only installs bundles from a local folder, clone this repository and point **Add plugin** at the `dsh-htmlppt-editor` directory instead (DSH links it as a junction, so later edits take effect on refresh). Then refresh the Web UI. Click **Choose folder…** to open the native folder picker and select the deck's parent folder (decks usually reference `../vendor/...`); the panel scans it right away, and **Type the path instead** switches back to a text field. Runtime-generated controls such as nav arrows and slide numbers are not in the source and therefore not saved.
 

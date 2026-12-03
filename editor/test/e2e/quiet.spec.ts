@@ -443,8 +443,10 @@ test.describe('opening', () => {
     });
     expect(await ring()).toEqual({ focused: true, outline: 'none' });
 
-    // ...but the ring belongs to the keyboard: once someone uses it, it comes back.
+    // ...and it never wears one, even once the keyboard has been used: the canvas holds the keyboard all
+    // the time, so a ring here is a permanent frame around the slide rather than "where am I".
     await page.keyboard.press('ArrowRight');
-    expect(await ring()).toEqual({ focused: true, outline: 'solid' });
+    expect(await ring()).toEqual({ focused: true, outline: 'none' });
+    expect(await page.evaluate(() => (window as any).lectern.editor.stage.current.top)).toBe(1);
   });
 });

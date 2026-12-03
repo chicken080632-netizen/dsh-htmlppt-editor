@@ -110,4 +110,88 @@ $env:TEMP='D:\DeepSeek Project\Test\_tmp-build'; $env:TMP=$env:TEMP; npm run bui
 
 `:root.lec-dark` 下这些 token 的取值与上游原先写死的值一致，所以暗房一像素未变（改前改后的暗房截图逐字节相同）。
 
+### 新增功能：动画房间（工具栏 → 只编辑动画）
 
+动画**只在专属房间里跑**。房间是一个模式（和安静房间同一套做法：`#app.lec-animmode`），进去后：
+
+- 左侧是画布，**不接点击**（`.lec-stage-frame { pointer-events: none }`）——这里只编辑动画，不能拖、不能改字；
+- 右侧一列是**本页动画清单**，按播放顺序编号：`data-anim` 的入场（值就是效果名，空值当 `entrance`）、reveal 的
+  `.fragment`（按 `data-fragment-index` 排序，`fade-left` 这类类名显示成 `fragment · fade-left`）、元素上直接挂的 CSS
+  `animation`；点一行就选中那个元素并**当场重播一次**，`Play slide` 整页重播；
+- 退出用 Esc 或再点一次工具栏按钮。
+
+进出房间就是切换 `Stage.setPlayEntrances()`。**日常编辑时动画一律按住**：CSS 动画靠根元素的 `lec-no-anim`，
+脚本起的动画靠 `Stage.stopDeckAnimations()` 里对 `document.getAnimations()` 的 `cancel()`。这也是切页变快的直接原因
+（实测同一套 deck：按住后切页 4–32 ms / 61 fps，放开时 30–111 ms / 54 fps）。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor/src/stage/animations.ts` | **新增**；`collectAnimations(section, win, animationName?)`（同一元素只记一次）、`replayAnimation(el, win)`、`SlideAnimation` 类型 |
+| `editor/src/ui/AnimPanel.ts` | **新增**；右侧清单（标题、计数、`Play slide`、逐行重播并选中、空页文案） |
+| `editor/src/ui/Toolbar.ts` | 新增 `anim` 按钮与 `icons.anim`，选中态跟随 `app.animMode` |
+| `editor/src/app/App.ts` | `animMode` / `setAnimMode()` / `toggleAnimMode()`；Esc 退出；进入时收掉文字编辑与选区；selection / slide / change / textmode / openDeck 时刷新清单 |
+| `editor/src/stage/Stage.ts` | `setPlayEntrances()`（默认关）、`stopDeckAnimations()`、`captureAnimationNames()` / `animName()`（按住动画后计算样式读不到名字，先在动画还活着时记一遍） |
+| `editor/src/styles/editor.css` | 末尾 `.lec-anim-panel` 一组样式；`#app.lec-animmode` 里藏缩略图栏、Inspector、格式坞，并让画布不可点 |
+| `editor/test/unit/animations.test.ts` | **新增**；5 个单测（顺序、fragment 排序与命名、去重、空页、`replayAnimation` 的兜底） |
+| `editor/test/e2e/animmode.spec.ts` | **新增**；8 个 e2e（编辑时按住、按钮进房间、清单与序号、空页、点行选中、Esc 退出、画布不可点、离页清 pin） |
+
+设计取舍：清单**占一列**而不是浮在画布上方或下方——浮层会吃掉幻灯片的点击，底部一行则会挤掉放大后的画布高度；
+一列还能容纳后续的「加动画 / 改时长」控件。房间之所以需要，是因为按住动画之后单靠点选看不出动效，而这个房间的
+职责单一：放开动画、只看动效。
+
+### 修复：动画终态不该写进 deck
+
+给缩略图和画布显示"动画跑完之后的样子"时，最初的实现是直接改 live DOM 的 inline style
+（`el.style.opacity = '1'; el.style.transform = 'none'`）。问题在于编辑路径里有一条会把 `outerHTML` 写回源文件，
+于是**每个 `[data-anim]` 元素都被写进 `transform: none; opacity: 1;`**——deck 自己的入场动画被压住（播放变卡），
+缩略图又只有当前页做过终态，其余页只剩背景。修法是把终态改成类标记，让"渲染态"和"源文件"彻底分开：
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor/src/stage/finalState.ts` | 重写；`FINAL_CLASS = 'lec-final'`、`FINAL_CSS`、`revealFinalState(win, section)`（命中不可见元素就加类）、`clearFinalState()` |
+| `editor/src/stage/Stage.ts` | 编辑样式里注入 `FINAL_CSS`（而不是逐个写 inline style） |
+| `editor/src/ui/Thumbnails.ts` | 两个分支都注入 `FINAL_CSS`；`iframe.onload` 里对每张缩略图跑一次 `revealFinalState`（srcdoc 克隆不会带上当前页的类） |
+| `editor/src/deck/html.ts` | `RUNTIME_CLASSES` 加 `'lec-final'`，复制回源时剥掉 |
+
+同时把被旧实现污染的示例 deck 修回与上游发布版逐字节一致（`data-anim` 元素上的 `transform: none; opacity: 1;` 全部清掉），
+并加了探针断言：编辑 + `Ctrl+S` 之后文件里不出现 `transform: none`、也不出现 `lec-final`。
+
+### 改动：编辑时不播动画，Present 才播
+
+编辑器是画布，不是放映。deck 的入场动画在缩放过的 iframe 里每帧重绘整页，实测切页从 30–111 ms / ~54 fps
+掉到 4–32 ms / ~61 fps（关掉动画后）。所以默认把动画按住，切页直接到终态；放映走 Present（打开 deck 自己的页面，
+不带任何编辑器 class，动画原样播）。要看动效就进**动画房间**（工具栏的动画按钮），那里才放开动画；Present 打开的页面不带任何编辑器 class，动画原样播。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor/src/stage/Stage.ts` | `private playEntrances = false`；`setPlayEntrances(on)` 切 `documentElement` 上的 `lec-no-anim`（关掉时顺手 `settleExternal()` 把停在半路的元素钉到终态）；`playEntrancesOn()`；注入样式里 `.lec-editing.lec-no-anim .lec-slides section *:not(.lec-replaying) { animation: none !important; }` |
+| `editor/src/stage/Stage.ts` | `captureAnimationNames()` 在 `load()` 末尾、动画还没被按住时读一遍 `animationName` 存进 `animNames`（WeakMap），`animName(el)` 供清单查询——否则按住动画后计算样式只剩 `none`，栏就空了 |
+| `editor/src/stage/animations.ts` | `collectAnimations(section, win, animationName?)` 第三个参数可换成 stage 的查询函数；新增 `REPLAY_CLASS` / `replayAnimation(el, win)`（按住动画时没有可播的就闪一圈描边） |
+| editor/src/ui/AnimPanel.ts | 右侧清单与 Play slide；进入房间才有内容 |
+| `editor/src/app/App.ts` | `openDeck()` 里 `setPlayEntrances(false)`；进/出房间由 `setAnimMode()` 切换 |
+| `editor/test/e2e/animations.spec.ts` | 增加：默认按住（deck 带 `lec-no-anim`）、开关可预览、**Present 打开的页面没有 `lec-no-anim`/`lec-editing`** |
+
+### 修复：翻回上一页时左侧多出一条点阵空白
+
+- 原因：`Stage.fit()` 只在打开 deck 或窗口尺寸变化时算一次。外部驱动（`external`）的 deck 翻页后会自己报新尺寸，`logical` 变了而帧没重算，画布就缩在容器里，把 `--dots` 点阵露成一条竖块。
+- 修法：`Stage.settleExternal()` 末尾调用 `this.fit(this.zoom)`——每落一页就重新居中。实测帧与容器左右间隙先是 110/0，修完是 55/55 对称。
+
+### 修复：翻页的移入动作（视觉抽帧）
+
+- 原因：编辑态原本只禁了 `section` 及其子元素的 `transition`，而 deck 常在 `.deck` / 轨道 / 遮罩这类包裹层上做平移、淡入。
+- 修法：注入样式把规则扩到整个文档——`.lec-editing:not(.lec-animmode), .lec-editing:not(.lec-animmode) * { transition: none !important; }`。动画房间保留 `transition`，因为那里过渡本身就是被编辑的动画。
+- 实测（GuiZang `en/ppt-magazine`）：翻页后 500ms 内 `.deck` 的 `transform` 只有 `none` 一个取值，`transition-duration` 全是 `0s`。
+
+### 修复：半透明状态被当成"已完成"（编辑页看不到正文）
+
+- 现象：一套按段落逐条出现的 deck（`data-anim` + `data-animate="pipeline"`），在演讲页里字全是黑的，在编辑器里却是半透明，因为没点过鼠标，动画没跑完。
+- 原因：`revealFinalState()` 只把 `opacity === 0` 或完全移出画面的元素钉成终态；而这类 deck 把未出场元素放在 `opacity: .15`，既不等于 0 也不是 1，于是被跳过。
+- 修法：带"这是动画元素"标记的节点（`[data-anim]`、`[data-animate]`、`.fragment`、`[data-fragment-index]`）只要 `opacity < 0.99` 就钉终态；没有标记的节点仍然只认 `opacity === 0`，所以 `.kicker{opacity:.6}`、`.foot{opacity:.5}` 这类设计上的灰字不会被拉成纯黑。
+- 实测（GuiZang `en/ppt-magazine` 第 6 页）：6 个 `[data-anim]` 全部 `opacity: 1`、`lec-final` 6 个，其余 `.chrome .62` / `.kicker .6` / `.pipeline-label .62` / `.step-nb` 保持原样。
+
+### 改动：Present 期间把编辑器的活 deck 移出渲染树
+
+- 背景：Present 打开的就是 deck 自己的 URL，页面本身与直接打开文件没有区别；但此时编辑器标签页里还挂着「画布 1 个 + 缩略图 16 个」共 17 个 iframe，每个都是完整的 deck（这套 deck 还自带 WebGL 背景），等于同一个页面在后台画了 17 份。
+- 修法：`App.present()` 打开窗口后调用 `parkForPresenting(win)`，给 `#app` 加 `lec-presenting`；CSS `#app.lec-presenting .lec-stage-frame, #app.lec-presenting .lec-thumb-wrap iframe { display: none; }`（`display:none` 的 iframe 不再产生帧，rAF 也停）。
+- 恢复：轮询 `win.closed`（500ms）或编辑器窗口重新获得焦点（`window.addEventListener("focus")`），`unparkAfterPresenting()` 去掉 class 并 `stage.fit(zoom)` 重新测尺寸。
+- 实测：Present 打开时 `parked: true`、舞台 `display: none`、16 个缩略图 iframe 全部 `display: none`；关掉后 `parked: false`、全部恢复。

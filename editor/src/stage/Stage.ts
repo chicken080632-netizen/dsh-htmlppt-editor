@@ -2,7 +2,7 @@
  * Stage — hosts the deck in an iframe and keeps that *live* DOM mirrored
  * with the *source* DOM held by DeckDocument.
  *
- * Two kinds of deck are driven:
+ * Three kinds of deck are driven:
  *  - `reveal`: the page runs reveal.js; we reconfigure it for editing and
  *    navigate through its API. The slide canvas is reveal's `.slides` box.
  *  - `plain`: any HTML page whose slides are `<section>`s in a container
@@ -10,6 +10,11 @@
  *    the deck's own "active" class when it has one, plus inline display —
  *    and treat the iframe viewport as a fixed-size canvas so `vw`/`vh`
  *    layouts render as they would on a projector.
+ *  - `plain` + `external`: a page that navigates itself (a horizontal strip
+ *    moved with `translateX`, a bespoke driver, a scroll deck). We do not hide
+ *    or show sections at all — the deck owns that — we *drive* it the way its
+ *    own visitor would (its API if it exposes one, otherwise its arrow keys)
+ *    and watch which section lands in the viewport. See `detectExternalDriver`.
  *
  * Every edit is applied to the source element (truth) and to its live
  * counterpart (rendering). Live elements are located by index path from the
@@ -20,6 +25,7 @@
 
 import { DeckDocument } from '../deck/DeckDocument';
 import { cleanRuntimeArtifacts, isStack, patchInlineStyle, pathOf, resolvePath } from '../deck/html';
+import { FINAL_CSS, clearFinalState, revealFinalState } from './finalState';
 
 export interface RevealApi {
   isReady(): boolean;
@@ -58,6 +64,18 @@ type Listener<T> = (payload: T) => void;
 
 const NAV_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' ', 'PageUp', 'PageDown', 'Home', 'End', 'Enter', 'Escape', 'f', 'F', 'o', 'O', 's', 'S', 'b', 'B', '.']);
 
+/** Presenter-only shortcuts a deck may bind; the editor keeps these for itself. */
+const DECK_SHORTCUTS = new Set(['a', 'A', 'r', 'R', 'p', 'P', 'f', 'F', 'b', 'B', 'w', 'W', 'l', 'L', 'c', 'C', 'x', 'X', 'Escape', '?', '/']);
+
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** Area of a rect that falls inside a `vw × vh` viewport. */
+function viewportArea(r: DOMRect, vw: number, vh: number): number {
+  const w = Math.min(r.right, vw) - Math.max(r.left, 0);
+  const h = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
 export class Stage {
   readonly iframe: HTMLIFrameElement;
   readonly container: HTMLElement;
@@ -84,6 +102,23 @@ export class Stage {
   /** The deck page's own background, moved onto the slide canvas. */
   private paper: { color: string; image: string; size: string; position: string; repeat: string } | null = null;
   private zoom = 1;
+  /**
+   * The deck navigates itself (see `detectExternalDriver`): we never show or
+   * hide sections, we drive the deck's own navigation instead.
+   */
+  external = false;
+  /** True while we are the ones pressing keys, so our guards let them through. */
+  private driving = false;
+  /** Bumped by every navigation, so an older drive loop stops when a newer starts. */
+  private driveToken = 0;
+  /** Decks animate their entrances; see setPlayEntrances. Paused while editing. */
+  private playEntrances = false;
+
+  /** animation-name per element, read before the editor pauses them. */
+  private animNames = new WeakMap<Element, string>();
+
+  /** What `load` was handed, so the page can be re-opened after the slides change. */
+  private lastSource: string | { srcdoc: string } | null = null;
   ready = false;
 
   constructor(container: HTMLElement) {
@@ -110,6 +145,7 @@ export class Stage {
   /** Loads the deck (by URL, or as inline HTML) into the iframe and waits for it to be ready. */
   async load(source: string | { srcdoc: string }, document: DeckDocument, timeoutMs = 20000): Promise<void> {
     this.ready = false;
+    this.lastSource = source;
     this.document = document;
     this.reveal = undefined;
     this.kind = document.info.kind;
@@ -148,12 +184,16 @@ export class Stage {
       const root = findContainer(this.doc);
       if (!root) throw new Error('No slides found: the page needs <section> elements inside a container.');
       this.liveRoot = root as HTMLElement;
-      this.learnPlainConventions();
+      // Does the deck page run its own navigation? Ask before we install the
+      // guards that swallow arrow keys.
+      this.external = await this.detectExternalDriver(root as HTMLElement);
+      if (!this.external) this.learnPlainConventions();
     }
     this.liveRoot.classList.add('lec-slides');
     this.reconcile();
     this.doc.documentElement.classList.add('lec-editing');
     this.injectEditingStyles();
+    if (this.external) this.hideFixedChrome();
     this.paintSlideCanvas();
     this.installGuards();
 
@@ -165,14 +205,40 @@ export class Stage {
         this.emit('slidechanged', this._current);
       });
     } else {
-      this.win.addEventListener('hashchange', () => this.applyVisibility());
+      // The deck's own hash routing is followed only for decks we navigate ourselves
+      // (external decks may route on the same hash and would fight us).
+      if (!this.external) this.win.addEventListener('hashchange', () => this.applyVisibility());
     }
+    this.resizeObserver?.disconnect();
     this.resizeObserver = new ResizeObserver(() => { this.fit(this.zoom); this.reveal?.layout(); this.syncBackgroundsBox(); this.emit('resize', undefined); });
     this.resizeObserver.observe(this.container);
     this.ready = true;
-    if (this.reveal) this.syncCurrentFromReveal(); else this.applyVisibility();
+    if (this.reveal) this.syncCurrentFromReveal();
+    else if (this.external) this.syncCurrentFromExternal();
+    else this.applyVisibility();
     this.showAllFragments();
+    // Read the animations while they are still live: once the editor pauses
+    // them, their computed `animation-name` is gone, and the strip needs it to
+    // say what a slide does.
+    this.captureAnimationNames();
     this.emit('ready', undefined);
+  }
+
+  /** True when the deck can be re-opened (it came from a URL, not from inlined HTML). */
+  get reloadable(): boolean { return typeof this.lastSource === 'string'; }
+
+  /**
+   * Re-opens the deck page. A deck that paginates itself reads its slide count
+   * once, at load: after the slides change (a page added, deleted or moved) the
+   * only honest way to get its navigation back in step is to let it start over.
+   */
+  async reload(): Promise<void> {
+    const source = this.lastSource;
+    const doc = this.document;
+    if (typeof source !== 'string' || !doc) return;
+    this.driveToken++;
+    this.driving = false;
+    await this.load(source, doc);
   }
 
   private configureReveal(): void {
@@ -223,9 +289,31 @@ export class Stage {
       /* reveal paints a slide's own background across the whole viewport, which in
          an editor is the whole canvas. Keep it inside the slide. */
       .lec-paper .reveal .backgrounds { overflow: hidden; }
-      /* No transitions while editing: measurements right after a style change must be final. */
-      .lec-editing .lec-slides section, .lec-editing .lec-slides section * { transition: none !important; }
+      /* No transitions while editing: measurements right after a style change must be final.
+         The whole document, not just the slides — decks also slide a wrapper (the deck
+         element, a track, a mask) between pages, and that motion is exactly the judder
+         someone sees when they flip back a page. The animation room keeps transitions:
+         there they are the animation being edited. */
+      .lec-editing:not(.lec-animmode), .lec-editing:not(.lec-animmode) * { transition: none !important; }
       .lec-editing .lec-slides section .fragment { visibility: visible !important; opacity: 1 !important; transform: none !important; }
+      /* A deck's entrance animations are the one expensive thing on the canvas:
+         they repaint the whole slide, inside a scaled frame, on every frame. While
+         editing they are off, and slides simply arrive in their finished state. */
+      .lec-editing.lec-no-anim, .lec-editing.lec-no-anim *:not(.lec-replaying) { animation: none !important; }
+      /* Slides that animate themselves arrive empty; revealFinalState marks what is
+         still invisible with this class so the editor shows the finished slide. */
+      ${FINAL_CSS}
+      /* Replaying one animation from the strip below the canvas: a deck that
+         animates with JS has nothing to restart, so the element gets an outline
+         that says "this one, here" instead. */
+      @keyframes lec-replay-pulse {
+        0% { outline: 3px solid rgba(77, 107, 254, 0.95); outline-offset: 2px; }
+        100% { outline: 3px solid rgba(77, 107, 254, 0); outline-offset: 10px; }
+      }
+      .lec-replaying { animation: lec-replay-pulse ${700}ms ease-out !important; }
+      /* A deck that navigates itself keeps its own stage furniture (dots, hint bar)
+         out of the canvas; the editor draws its own. */
+      .lec-editing [data-lec-chrome] { display: none !important; }
       .lec-editing [data-lec-editing] { outline: none; cursor: text; caret-color: auto; }
       .lec-editing [data-lec-editing] * { pointer-events: auto; }
       .lec-editing .lec-slides section [data-lec-editing] .katex-display { display: inline-block; }
@@ -309,9 +397,18 @@ export class Stage {
   /** Keeps the deck's own click/keyboard handlers from navigating while we edit. */
   private installGuards(): void {
     this.doc.addEventListener('keydown', (ev) => {
+      // Keys we press ourselves are the navigation: let them reach the deck.
+      if (this.driving) return;
       this.keyHandler?.(ev);
       const editing = this.liveRoot.classList.contains('lec-textmode');
       if (this.kind === 'plain' && !editing && NAV_KEYS.has(ev.key)) ev.stopPropagation();
+      // A deck that owns its stage also owns its presenter shortcuts: autoplay,
+      // a black/white screen, a rehearsal timer. Those wreck the editor's view,
+      // so the editor keeps them — unless the person is typing into a slide.
+      if (this.external && !editing && !ev.metaKey && !ev.ctrlKey && !ev.altKey && DECK_SHORTCUTS.has(ev.key)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
     }, true);
     this.doc.addEventListener('click', (ev) => {
       if ((ev.target as Element | null)?.closest?.('a')) ev.preventDefault();
@@ -444,6 +541,8 @@ export class Stage {
     if (this.reveal) {
       this.reveal.slide(top, ref.sub ?? 0);
       this.syncCurrentFromReveal();
+    } else if (this.external) {
+      this.driveTo(top);
     } else {
       this._current = { top, sub: null };
       // Let the deck's own chrome (progress bar, page number) follow along.
@@ -456,6 +555,7 @@ export class Stage {
   /** Plain decks: show exactly the current top-level section. */
   private applyVisibility(): void {
     if (this.reveal) return;
+    if (this.external) { this.settleExternal(); return; }
     const sections = this.liveTopSections();
     sections.forEach((s, i) => {
       const el = s as HTMLElement;
@@ -473,6 +573,254 @@ export class Stage {
     this.showAllFragments();
   }
 
+  // ------------------------------------------------------- decks that navigate themselves
+
+  /**
+   * Decides whether the deck runs its own navigation. Three signals, cheapest
+   * first; the behavioural one is the ground truth, so it doubles as the test
+   * for anything the structural checks miss.
+   *
+   * Must run before `installGuards` (which swallows arrow keys) and before the
+   * deck is told about us.
+   */
+  private async detectExternalDriver(root: HTMLElement): Promise<boolean> {
+    const w = this.win;
+    const sections = this.liveTopSections();
+    if (sections.length < 2) return false;
+
+    // 1 · a known scripting hook
+    const api = w as unknown as Record<string, unknown>;
+    for (const key of ['__playSlide', '__goTo', 'goSlide', 'slideTo', 'impress', 'bespoke']) {
+      if (typeof api[key] === 'function') return true;
+    }
+
+    // 2 · a strip: the sections' container is much wider than the viewport, or
+    // something above it is transformed (a translated track).
+    const vw = w.innerWidth || this.logical.width;
+    const vh = w.innerHeight || this.logical.height;
+    if (root.getBoundingClientRect().width > vw * 1.4) return true;
+    for (const el of [root, this.doc.body, this.doc.documentElement]) {
+      const tf = el ? w.getComputedStyle(el).transform : '';
+      if (tf && tf !== 'none') return true;
+    }
+
+    // 3 · behaviour: does an arrow key move a different section into view?
+    const before = this.sectionInView(vw, vh);
+    if (before < 0) return false;
+    this.press('ArrowRight');
+    await wait(420);
+    const after = this.sectionInView(vw, vh);
+    if (after === before) return false;
+    this.press('ArrowLeft');
+    await wait(420);
+    return this.sectionInView(vw, vh) === before;
+  }
+
+  /** Index of the top-level section that fills the most of the viewport. */
+  private sectionInView(vw = this.win.innerWidth, vh = this.win.innerHeight): number {
+    let best = -1;
+    let bestArea = 0;
+    this.liveTopSections().forEach((s, i) => {
+      const area = viewportArea(s.getBoundingClientRect(), vw, vh);
+      if (area > bestArea) { bestArea = area; best = i; }
+    });
+    return best;
+  }
+
+  /** True once slide `i` has really arrived, not just started to slide in. */
+  private hasArrived(i: number): boolean {
+    const section = this.liveTopSections()[i];
+    if (!section) return false;
+    const vw = this.win.innerWidth || this.logical.width;
+    const vh = this.win.innerHeight || this.logical.height;
+    return viewportArea(section.getBoundingClientRect(), vw, vh) >= vw * vh * 0.94;
+  }
+
+  /** Sends one navigation key into the deck, as its own visitor would. */
+  private press(key: string): void {
+    const w = this.doc.defaultView;
+    if (!w) return;
+    const code = key === 'ArrowRight' || key === 'PageDown' ? 39 : 37;
+    const target = (this.doc.activeElement as HTMLElement | null) ?? this.doc.body;
+    target.dispatchEvent(new w.KeyboardEvent('keydown', {
+      key, code: key, keyCode: code, which: code, bubbles: true, cancelable: true,
+    } as KeyboardEventInit));
+  }
+
+  /** Asks the deck to show slide `top`, then waits until it has arrived. */
+  private driveTo(top: number): void {
+    const sections = this.liveTopSections();
+    if (!sections.length) return;
+    const target = Math.max(0, Math.min(top, sections.length - 1));
+    this._current = { top: target, sub: null };
+    const token = ++this.driveToken;
+    this.driving = true;
+    // The destination is already in its finished state before it slides in, so
+    // the turn looks like a page of slides rather than a blank being wiped.
+    this.revealFinalStateOf(target);
+
+    const api = this.navApi();
+    if (api) this.tryNavApi(api, target, token);
+    else this.keyWalk(target, token);
+  }
+
+  /** The deck's own "show slide N", if it left one on the window. */
+  private navApi(): ((n: number, opts?: unknown) => void) | null {
+    const w = this.win as unknown as Record<string, unknown>;
+    for (const name of ['__goTo', 'goTo', 'goSlide', 'slideTo', 'showSlide', 'go', 'goto']) {
+      const fn = w[name];
+      if (typeof fn === 'function') return fn as (n: number, opts?: unknown) => void;
+    }
+    return null;
+  }
+
+  /**
+   * Calls the deck's navigator and checks that it took. Decks debounce their own
+   * navigation (guizang locks for 700 ms), so a second call with the deck's
+   * "force" hint — and then plain keys — are the fallbacks.
+   */
+  private tryNavApi(api: (n: number, opts?: unknown) => void, target: number, token: number): void {
+    let attempt = 0;
+    // Look once per frame: a deck needs a couple of frames to land, and a timer
+    // would add its tick on top of that.
+    const later = (fn: () => void): void => {
+      if (typeof this.win.requestAnimationFrame === 'function') this.win.requestAnimationFrame(() => fn());
+      else this.win.setTimeout(fn, 16);
+    };
+    const call = (): void => {
+      if (token !== this.driveToken) { this.driving = false; return; }
+      try { if (attempt === 0) api.call(this.win, target); else api.call(this.win, target, { force: true }); } catch { /* try keys */ }
+      const started = performance.now();
+      const poll = (): void => {
+        if (token !== this.driveToken) { this.driving = false; return; }
+        if (this.sectionInView() === target && this.hasArrived(target)) {
+          this.driving = false;
+          this.settleExternal();
+          return;
+        }
+        if (performance.now() - started > 1500) {
+          attempt += 1;
+          if (attempt <= 1) { call(); return; }
+          this.keyWalk(target, token);
+          return;
+        }
+        later(poll);
+      };
+      later(poll);
+    };
+    call();
+  }
+
+  /**
+   * Walks to `target` with arrow keys, the way a person would. Presses the deck
+   * swallows (its own debounce) are retried without spending the move budget.
+   */
+  private keyWalk(target: number, token: number): void {
+    const from = this.sectionInView();
+    this.driving = true;
+    if (from < 0 || from === target) { this.driving = false; this.settleExternal(); return; }
+    const dir = target > from ? 'ArrowRight' : 'ArrowLeft';
+    const maxMoves = Math.abs(target - from) + 2;
+    const maxPresses = maxMoves * 3;
+    const settleCap = 2500; // one press may animate for a while, but not forever
+    const nudgeCap = 800;   // this long without movement = the deck swallowed it
+    let moves = 0;
+    let presses = 0;
+    let dead = 0;
+    // One frame per look, not a 60 ms timer: a deck usually needs two or three
+    // frames to swap slides, and a timer turns those into two or three ticks of
+    // waiting. This is the difference between a switch that feels immediate and
+    // one that feels like it is thinking.
+    const later = (fn: () => void): void => {
+      if (typeof this.win.requestAnimationFrame === 'function') this.win.requestAnimationFrame(() => fn());
+      else this.win.setTimeout(fn, 16);
+    };
+    const step = (): void => {
+      if (token !== this.driveToken) { this.driving = false; return; }
+      if (moves >= maxMoves || presses >= maxPresses) { this.driving = false; this.syncCurrentFromExternal(); return; }
+      const before = this.sectionInView();
+      presses += 1;
+      this.press(dir);
+      const started = performance.now();
+      const poll = (): void => {
+        if (token !== this.driveToken) { this.driving = false; return; }
+        const now = this.sectionInView();
+        const elapsed = performance.now() - started;
+        if (now !== before) {
+          dead = 0;
+          moves += 1;
+          if (now === target && this.hasArrived(target)) { this.driving = false; this.settleExternal(); return; }
+          // Landed somewhere else: keep walking. A deck still mid-transition
+          // gets the rest of its animation instead of a second key.
+          if (this.hasArrived(now) || elapsed > settleCap) { step(); return; }
+        } else if (elapsed > nudgeCap) {
+          // Swallowed. Two dead presses in a row: this deck does not take
+          // synthetic navigation at all, so stop and let the person drive.
+          dead += 1;
+          if (dead >= 2) { this.driving = false; this.syncCurrentFromExternal(); return; }
+          step();
+          return;
+        }
+        if (elapsed > settleCap) { this.driving = false; this.syncCurrentFromExternal(); return; }
+        later(poll);
+      };
+      later(poll);
+    };
+    step();
+  }
+
+  /** Follows the deck's own idea of the current slide (it may have been dragged). */
+  private syncCurrentFromExternal(): void {
+    const i = this.sectionInView();
+    if (i >= 0) this._current = { top: i, sub: null };
+    this.settleExternal();
+  }
+
+  /** External decks: nothing to hide, but the current slide must be readable. */
+  private settleExternal(): void {
+    this.revealFinalStateOf(this._current.top);
+    this.showAllFragments();
+    this.stopDeckAnimations();
+    // A deck that reports its own size can leave the frame smaller than the
+    // wrap — going back a slide used to expose the gutter as a dotted strip
+    // beside the thumbnails. Re-fitting on every settle keeps the slide filling
+    // the room, whatever the deck just measured.
+    this.fit(this.zoom);
+  }
+
+  private revealFinalStateOf(top: number): void {
+    const sections = this.liveTopSections();
+    const section = sections[top];
+    if (!section) return;
+    // Pin only the slide you are looking at. An earlier slide keeps its pins
+    // otherwise, and those pins (`opacity: 1 !important`) out-rank whatever the
+    // deck does to hide a slide it has moved away from — the old slide then
+    // floats on top of the new one. Clearing every other slide also covers pins
+    // that were already in the document (an edit made them, say).
+    for (const other of sections) {
+      if (other !== section) clearFinalState(other);
+    }
+    revealFinalState(this.win, section);
+  }
+
+  /**
+   * Page chrome that belongs to the deck's own stage — a hint bar, dot
+   * navigation, a progress strip — would be drawn over the slide canvas. It is
+   * positional furniture, so: fixed/sticky, outside the slides, and thin.
+   */
+  private hideFixedChrome(): void {
+    const vh = this.win.innerHeight || this.logical.height;
+    for (const el of Array.from(this.doc.body.querySelectorAll<HTMLElement>('*'))) {
+      if (this.liveRoot.contains(el)) continue;
+      const cs = this.win.getComputedStyle(el);
+      if (cs.position !== 'fixed' && cs.position !== 'sticky') continue;
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.height <= 0 || r.height > vh * 0.15) continue;
+      el.setAttribute('data-lec-chrome', '1');
+    }
+  }
+
   /** In edit mode every fragment is shown. */
   showAllFragments(): void {
     if (!this.document.length) return;
@@ -482,6 +830,67 @@ export class Stage {
 
   setTextMode(on: boolean): void {
     this.liveRoot.classList.toggle('lec-textmode', on);
+  }
+
+  /**
+   * Whether the deck's own entrance animations run while editing.
+   *
+   * Off is the fast setting, and the editor's default: no per-frame repaint of a
+   * scaled slide. The animation room turns it on for as long as you are in there,
+   * because that is the one place where you came to look at motion.
+   */
+  setPlayEntrances(on: boolean): void {
+    this.playEntrances = on;
+    this.doc.documentElement.classList.toggle('lec-no-anim', !on);
+    // Elements already sitting at the end of an animation must not be caught
+    // half-way: pin them, the same way a finished slide is pinned.
+    if (!on) this.settleExternal();
+  }
+
+  playEntrancesOn(): boolean {
+    return this.playEntrances;
+  }
+
+  /**
+   * Stops whatever the deck started on its own — a script's WAAPI animation, a
+   * slide whose transitions were running when the previous slide was left. CSS
+   * animations are already off through `lec-no-anim`; this covers the rest, so
+   * "no animation while editing" holds for decks that animate from JavaScript.
+   */
+  private stopDeckAnimations(): void {
+    if (this.playEntrances) return;
+    try {
+      const running = this.doc.getAnimations?.() ?? [];
+      for (const animation of running) animation.cancel();
+    } catch {
+      /* An engine without getAnimations: the CSS rule still holds. */
+    }
+  }
+
+  /**
+   * Remembers which elements the stylesheet animates, so the strip can list them
+   * while the editor is holding those animations still.
+   */
+  private captureAnimationNames(): void {
+    this.animNames = new WeakMap();
+    if (!this.liveRoot) return;
+    for (const el of Array.from(this.liveRoot.querySelectorAll('*'))) {
+      const name = this.rawAnimationName(el);
+      if (name && name !== 'none') this.animNames.set(el, name);
+    }
+  }
+
+  private rawAnimationName(el: Element): string {
+    try {
+      return this.win.getComputedStyle(el as HTMLElement).animationName ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** The animation this element carries, whether or not the editor is pausing it. */
+  animName(el: Element): string {
+    return this.animNames.get(el) ?? this.rawAnimationName(el);
   }
 
   // ---------------------------------------------------------------- src <-> live mapping
@@ -804,6 +1213,10 @@ export class Stage {
   /** Slide size in slide units. */
   get slideSize(): { width: number; height: number } {
     const el = this.liveRoot;
+    // A deck that paginates itself keeps every slide side by side in one wide
+    // container (the strip it translates), so its width is the whole deck, not one
+    // slide. One slide is the viewport we render it in.
+    if (this.external) return { width: this.logical.width, height: this.logical.height };
     if (this.kind === 'plain') return { width: el.offsetWidth || this.logical.width, height: el.offsetHeight || this.logical.height };
     return { width: el.offsetWidth, height: el.offsetHeight };
   }
