@@ -195,3 +195,26 @@ $env:TEMP='D:\DeepSeek Project\Test\_tmp-build'; $env:TMP=$env:TEMP; npm run bui
 - 修法：`App.present()` 打开窗口后调用 `parkForPresenting(win)`，给 `#app` 加 `lec-presenting`；CSS `#app.lec-presenting .lec-stage-frame, #app.lec-presenting .lec-thumb-wrap iframe { display: none; }`（`display:none` 的 iframe 不再产生帧，rAF 也停）。
 - 恢复：轮询 `win.closed`（500ms）或编辑器窗口重新获得焦点（`window.addEventListener("focus")`），`unparkAfterPresenting()` 去掉 class 并 `stage.fit(zoom)` 重新测尺寸。
 - 实测：Present 打开时 `parked: true`、舞台 `display: none`、16 个缩略图 iframe 全部 `display: none`；关掉后 `parked: false`、全部恢复。
+
+### 修复：动画房间里点一行只闪蓝框，不真的重播
+
+- 现象：编辑时我们把 deck 的动画全部 `cancel()` 掉，所以点右侧某一行动画时，`Element.getAnimations()` 返回空数组 —— 已经 `cancel()` 的 CSS 动画不会自己回来，代码于是走了"画一圈蓝框"的兜底分支。
+- 修法：`Stage.replay(el)` 分两种动画处理。脚本动画（WAAPI）仍然 `cancel()` + `play()`；**样式表动画**改成"给元素加一个 `lec-anim-restart` 类（注入的 CSS 是 `animation-name: none !important`），强制一次 reflow，再把类摘掉"——浏览器会按第一帧重新创建这条动画，时长与延迟都还是 deck 自己的。
+- 顺带：`.fragment` 的"编辑时强制可见"规则改成 `:not(.lec-animmode)`，否则动画房间里 fragment 类动画永远看不到；`lec-anim-restart`、`lec-replaying` 都加进 `RUNTIME_CLASSES`，保存时不会写回文件。
+- 实测（GuiZang `en/ppt-magazine` 第 1 页，5 条动画）：点第 2 行的元素 opacity 1.00 → 0.00 → 0.38（300ms）→ 1.00（900ms）、`currentTime` 0→383ms；`Play slide` 连点两次都是 5 条动画在跑，播完回到 0，退出房间仍是 0（编辑态照旧按住）。
+
+### 修复：点一行应只播那一个元素，别整页重播
+
+- 现象：动画房间里点某一行动画，整页从头播一遍。
+- 原因一：`stopDeckAnimations()` 用 `cancel()`，Animation 对象被丢掉，之后没有任何东西可以单独重播。改成 `finish()`——跳到最后一帧、对象保留，于是同一元素可以被反复重启；无限循环的背景动画才是 `cancel()`。
+- 原因二：有些 deck 的动画是脚本在播放时才创建的（分步页只在 `__pipeAdvance()` 时逐步生成），编辑态按住后一个都不存在。新增 `Stage.primeAnimations()`：进入房间/换页时，请 deck 播一次这一页，再一步一步推完，每步把出现的动画记进 `captured`（`captureAnimations()` 读 `getKeyframes()` + `getTiming()`），最后 `finish()` 全部并重新钉住终态。整个过程不显示任何动画。
+- 原因三：还有一类 deck 用"写 inline 起始值 + CSS transition"驱动，`getAnimations()` 里根本没有对象（这本 GuiZang deck 的分步页就是）。`primeAnimations()` 在 deck 播完第一帧、任何帧还没跑的时候，把每个 `[data-anim]` 的 `style.opacity` / `style.transform` 与 `transition-duration` 记进 `scripted`；`replayElement()` 用这两个值造一条 WAAPI 动画（时长与缓动都取 deck 自己的），只播这一个元素。
+- `AnimPanel.play()` 的顺序变成 `replayElement(el)` → 失败才 `replaySlide()` + `primeAnimations()` + 蓝框兜底。
+- 实测（同一 deck）：第 1 页点第 3 行 → 其余 4 个元素恒为 1.00，目标 0.00 → 0.51 → 1.00；第 6 页（分步页）点第 3 行 → 其余恒为 1.00，目标 0.50 → 0.97 → 1.00。
+- 回归：`tsc` 0、build 通过、e2e 96 passed / 1 failed（上游既有 `inspector.spec.ts:174 #6`）、单测 169 passed。单元素重播目前靠手工探针验证，没有 e2e（demo deck 的 fragment 由 reveal 的 class 驱动，不走这条路径）。
+
+- 后续修正：点行时**先选中、再重播**——`editor.select()` 会触发 settle，而 settle 会 `finish()` 掉 deck 正在跑的动画，先播就会被瞬间推到末帧（第 1 页碰巧不受影响，第 2 页起全哑）。另外 `Stage` 记下"这是动画房间刚起的那条"（`replayOwned`），settle 时跳过它们；换页时一并清空。
+- 复核（GuiZang `en/ppt-magazine` 第 1/2/3/4/6 页各点第 3 行）：只有目标元素从 1.00 → 0.00/0.79 → 1.00，其余全程 1.00。
+
+- 动画房间第二轮修正：进房间时把演示文稿「按住」（`setPlayEntrances(false)`）并调用 `Stage.enterAnimRoom()`（加 `lec-animroom`、清掉 `primedTop`/`captured`/`scripted` 后重学、按 rAF/220ms/700ms 三次补 pin，`replayOwned` 期间跳过）——解决"进房间后整页空白"。房间内键盘只留翻页（`App.keydown` 里 animMode 分支），方向键不再微调元素、不响应删除/复制/输入；工具栏里增删改类按钮全部隐藏（`#app.lec-animmode .lec-toolbar .lec-btn[data-action=...]{display:none}`）。
+- 复核（同一 deck，8 页逐页用方向键进入、点第 2 行）：进页时不可见元素 0，点击后只有 1 个元素不可见，900ms 后回到 0。

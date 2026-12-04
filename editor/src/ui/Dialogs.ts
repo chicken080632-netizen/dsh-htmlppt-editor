@@ -5,7 +5,8 @@ import { SLIDE_LAYOUTS } from '../deck/templates';
 import { DECK_THEMES } from '../deck/themes';
 import type { RecentEntry } from '../workspace/fsa';
 import type { DirEntry, Workspace } from '../workspace/Workspace';
-import { h, svgIcon, modKey, isMac } from './dom';
+import { h, svgIcon, modKey, isMac, } from './dom';
+import { tf } from './i18n';
 import { icons } from './icons';
 import { versionLabel } from '../version';
 
@@ -231,7 +232,7 @@ export async function pickImage(ws: Workspace, opts: { onUpload: (file: File) =>
   fileInput.addEventListener('change', async () => {
     const f = fileInput.files?.[0];
     if (!f) return;
-    status.textContent = `Adding ${f.name}…`;
+    status.textContent = tf(`Adding ${f.name}…`);
     try {
       uploaded = await opts.onUpload(f);
       (document.querySelector('.lec-modal .lec-primary') as HTMLButtonElement | null)?.click();

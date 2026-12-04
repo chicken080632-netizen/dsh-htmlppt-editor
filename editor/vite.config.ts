@@ -27,10 +27,10 @@ function lecternDevWorkspace(): Plugin {
 }
 
 const pkgVersion = (): string => (JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { version: string }).version;
-/** Short git SHA so a rebuild of the same commit gives a byte-identical Lectern.html; the date when there is no git (npm tarball). */
+/** Short git SHA so a rebuild of the same commit gives a byte-identical Lectern.html; date and time when there is no git (npm tarball), so a stale build is visible at a glance. */
 function buildStamp(): string {
   try { return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); }
-  catch { return new Date().toISOString().slice(0, 10); }
+  catch { return new Date().toLocaleString('sv-SE').slice(0, 16); }
 }
 
 // Relative base so the build works from the CLI server and from file:// alike.

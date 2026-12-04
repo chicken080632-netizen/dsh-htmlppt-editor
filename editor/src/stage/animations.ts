@@ -110,49 +110,97 @@ export function collectAnimations(
   return out;
 }
 
-/** What the editor adds while it replays one element's entrance. */
+/** What the editor adds while it points at one element. */
 export const REPLAY_CLASS = 'lec-replaying';
 
 /** How long the spotlight fallback runs, in ms. */
 const REPLAY_MS = 700;
 
 /**
- * Plays one element's animation again, once, so a chip can *show* what it means
- * before the inspector takes over.
+ * Points at one element for a moment, for the decks that animate with a script we
+ * cannot restart (no keyframes of their own): a short outline says "this one".
  *
- * The deck's animation may already have finished (that is the normal state on a
- * canvas), so it is cancelled and started again. Elements we had pinned to their
- * final state get that pin lifted first, otherwise `!important` would hide the
- * replay; it goes back afterwards.
+ * The real replay lives in `Stage.replay()`; this is only the fallback.
  */
-export function replayAnimation(el: Element, win: Window | null | undefined): boolean {
+export function spotlight(el: Element, win: Window | null | undefined): void {
   const view = win ?? el.ownerDocument?.defaultView ?? null;
-  const pinned = el.classList.contains('lec-final');
-  if (pinned) el.classList.remove('lec-final');
+  el.classList.remove(REPLAY_CLASS);
+  void (el as HTMLElement).offsetWidth; // restart the keyframes
+  el.classList.add(REPLAY_CLASS);
+  view?.setTimeout(() => el.classList.remove(REPLAY_CLASS), REPLAY_MS);
+}
 
-  type Animatable = Element & { getAnimations?: (options?: { subtree?: boolean }) => Animation[] };
-  const animations = (el as Animatable).getAnimations?.({ subtree: false }) ?? [];
-  let played = false;
-  for (const animation of animations) {
+/** One animation a deck's own script started, kept so it can be played again. */
+export interface CapturedAnimation {
+  el: Element;
+  keyframes: Keyframe[];
+  timing: KeyframeAnimationOptions;
+}
+
+/** A deck can animate for a script we cannot restart, so remember what it did. */
+type AnimationEffectLike = { target?: Element | null; getKeyframes?: () => Keyframe[]; getTiming?: () => EffectTiming };
+
+function animationTiming(effect: AnimationEffectLike | null | undefined): KeyframeAnimationOptions {
+  const raw = effect?.getTiming?.() ?? {};
+  const duration = Number(raw.duration);
+  if (!Number.isFinite(duration)) return {};
+  const out: KeyframeAnimationOptions = { duration };
+  if (raw.delay !== undefined) out.delay = Number(raw.delay) || 0;
+  if (raw.endDelay !== undefined) out.endDelay = Number(raw.endDelay) || 0;
+  if (raw.easing) out.easing = String(raw.easing);
+  if (raw.iterations !== undefined) out.iterations = Number(raw.iterations) || 1;
+  if (raw.direction) out.direction = raw.direction;
+  if (raw.fill) out.fill = raw.fill;
+  return out;
+}
+
+/**
+ * Reads the animations that are on screen right now — those are the ones a deck
+ * script started, since the editor never animates anything itself. Capture before
+ * the stage stills them; afterwards the record is what lets one row play on its own.
+ */
+export function captureAnimations(section: Element | null | undefined): Map<Element, CapturedAnimation[]> {
+  const out = new Map<Element, CapturedAnimation[]>();
+  if (!section) return out;
+  const doc = section.ownerDocument as Document & { getAnimations?: () => Animation[] };
+  let all: Animation[] = [];
+  try {
+    all = doc.getAnimations?.() ?? [];
+  } catch {
+    return out;
+  }
+  for (const animation of all) {
+    const effect = animation.effect as AnimationEffectLike | null;
+    const target = effect?.target;
+    if (!target || target === section || !section.contains(target)) continue;
+    const timing = animationTiming(effect);
+    if (timing.duration === undefined) continue; // endless, not an entrance
+    let keyframes: Keyframe[] = [];
     try {
-      animation.cancel();
-      animation.play();
+      keyframes = effect?.getKeyframes?.() ?? [];
+    } catch {
+      keyframes = [];
+    }
+    if (keyframes.length < 2) continue;
+    const list = out.get(target) ?? [];
+    list.push({ el: target, keyframes: keyframes.map((frame) => ({ ...frame })), timing });
+    out.set(target, list);
+  }
+  return out;
+}
+
+/** Plays one element's captured animations and nothing else. */
+export function playCaptured(list: readonly CapturedAnimation[]): boolean {
+  let played = false;
+  for (const entry of list) {
+    try {
+      (entry.el as HTMLElement).animate(entry.keyframes, entry.timing);
       played = true;
     } catch {
-      // A cancelled animation from a stylesheet that has since changed: ignore.
+      /* a keyframe the browser will not replay — skip it */
     }
   }
-
-  if (!played) {
-    // No animation to replay (a deck that slides its content with JS, say): a
-    // short outline shows which element the chip points at.
-    el.classList.remove(REPLAY_CLASS);
-    void (el as HTMLElement).offsetWidth; // restart the keyframes
-    el.classList.add(REPLAY_CLASS);
-    view?.setTimeout(() => el.classList.remove(REPLAY_CLASS), REPLAY_MS);
-  }
-
-  if (pinned) view?.setTimeout(() => el.classList.add('lec-final'), REPLAY_MS);
   return played;
 }
+
 

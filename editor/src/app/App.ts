@@ -21,7 +21,8 @@ import { blankLike, starterDeckHtml } from '../deck/templates';
 import { themeById } from '../deck/themes';
 import type { SlideRef } from '../stage/Stage';
 import { versionLabel } from '../version';
-import { h, svgIcon } from '../ui/dom';
+import { h, svgIcon, } from '../ui/dom';
+import { tf } from '../ui/i18n';
 import { icons } from '../ui/icons';
 import { TUTORIAL_URL, aboutDialog, confirmDialog, layoutPicker, modal, newDeckDialog, pickDeckFile, pickImage, renderWelcome, shortcutsDialog, type ExampleInfo } from '../ui/Dialogs';
 import { Compass } from '../ui/Compass';
@@ -168,6 +169,8 @@ export class App {
     // applied before the deck loads so nobody sees the quiet room flash by.
     const panels = params.get('panels');
     if (panels === 'on' || panels === 'off') this.setQuiet(panels === 'off');
+    // ?chrome=1 — outline every piece of editor furniture, to see what a stray strip belongs to.
+    if (params.get('chrome') === '1') this.root.classList.add('lec-debug-chrome');
     if (params.get('ws') === 'local' || params.has('deck')) {
       const ws = await HttpWorkspace.detect();
       if (ws) {
@@ -391,7 +394,7 @@ export class App {
       this.editor.stage.setPlayEntrances(false);
       this.thumbs.invalidate();
       document.title = `${doc.info.title} — Lectern`;
-      this.els.path.textContent = `${ws.name} / ${deckPath}`;
+      this.els.path.textContent = tf(`${ws.name} / ${deckPath}`);
       const savedSize = localStorage.getItem(`lectern:size:${ws.name}/${deckPath}`);
       if (savedSize && doc.info.kind === 'plain') { const [w, h] = savedSize.split('x').map(Number); if (w && h) this.editor.stage.setLogicalSize(w, h); }
       if (ws instanceof FsaWorkspace) void rememberRecent({ id: ws.id, name: ws.name, deckPath, handle: ws.handle, openedAt: Date.now() });
@@ -772,7 +775,11 @@ export class App {
     // Leaving a text edit, a drag or a selection behind on the way in: nothing here is editable.
     this.editor.endTextEdit();
     this.editor.clearSelection();
-    this.editor.stage.setPlayEntrances(on);
+    // The room holds the deck exactly as the editor does; what plays in there is
+    // our replay, never the deck's own timeline.
+    this.editor.stage.setPlayEntrances(false);
+    if (on) this.editor.stage.enterAnimRoom();
+    else this.editor.stage.leaveAnimRoom();
     if (on) this.panels.hide();
     this.toolbar.update();
     this.animPanel.render();
@@ -791,16 +798,27 @@ export class App {
     return head ? head.getBoundingClientRect() : null;
   }
 
+  /** Where a toolbar button sits, so a tip can point at it. */
+  toolbarButtonRect(id: string): DOMRect | null {
+    return this.toolbar.buttonRect(id);
+  }
+
   /**
-   * Light and dark. A click on the background — the surround, not the slide —
-   * switches rooms: the deck you are working on is usually light, and the wall
-   * behind it should be whichever one lets you see the deck.
+   * Light and dark: the toolbar button flips the room. It used to be a click on
+   * the background, which turned out to be a trap — clicking near the edge of a
+   * slide changed the theme instead of doing nothing.
    */
   setDark(on: boolean): void {
     this.dark = on;
     document.documentElement.classList.toggle('lec-dark', on);
     localStorage.setItem('lectern:dark', on ? 'on' : 'off');
     this.paintRoom();
+    // A deck with a light and a dark palette repaints its slides when the room
+    // changes, which can restart its own entrance — pin the slide again so the canvas
+    // never ends up half revealed.
+    this.editor.stage.repinCurrent(0);
+    this.editor.stage.repinCurrent(320);
+    this.toolbar.update();
     this.navigator.invalidate(null);
     this.map.invalidate(null);
     this.neighbours.invalidate();
@@ -842,7 +860,7 @@ export class App {
 
   private setLoading(on: boolean, text = 'Loading…'): void {
     this.els.loading.style.display = on ? '' : 'none';
-    this.els.loading.textContent = text;
+    this.els.loading.textContent = tf(text);
   }
 
   toast(text: string, kind: 'info' | 'error' = 'info'): void {
@@ -855,7 +873,7 @@ export class App {
   }
 
   private setMessage(text: string, kind: 'ok' | 'error' | 'info' = 'info'): void {
-    this.els.msg.textContent = text;
+    this.els.msg.textContent = tf(text);
     this.els.msg.className = `lec-msg${kind === 'ok' ? ' lec-ok' : kind === 'error' ? ' lec-error' : ''}`;
     clearTimeout((this.els.msg as HTMLElement & { _t?: number })._t);
     (this.els.msg as HTMLElement & { _t?: number })._t = window.setTimeout(() => { this.els.msg.textContent = ''; }, 3000);
@@ -868,7 +886,7 @@ export class App {
     const i = ed.currentIndexInList();
     const c = ed.current;
     const label = c.sub === null ? `${c.top + 1}` : `${c.top + 1}.${c.sub + 1}`;
-    this.els.pos.textContent = `Slide ${label} · ${i + 1} / ${refs.length}${ed.doc.dirty ? (this.autosave ? ' · saving…' : ' · unsaved') : ''}${this.autosave && this.workspace?.kind !== 'memory' ? ' · autosave' : ''}`;
+    this.els.pos.textContent = tf(`Slide ${label} · ${i + 1} / ${refs.length}${ed.doc.dirty ? (this.autosave ? ' · saving…' : ' · unsaved') : ''}${this.autosave && this.workspace?.kind !== 'memory' ? ' · autosave' : ''}`);
     this.tools.update();
     this.els.path.textContent = `${this.workspace?.name ?? ''} / ${this.deckPath}${ed.doc.dirty ? ' •' : ''}  ·  Lectern ${versionLabel()}`;
   }
@@ -891,7 +909,7 @@ export class App {
   private wireEditorEvents(): void {
     const ed = this.editor;
     ed.on('selection', () => { this.inspector.render(); this.toolbar.update(); this.formatbar.render(); this.animPanel.render(); if (ed.selection().length) this.tips.show('select'); });
-    ed.on('slide', () => { if (ed.current.sub !== null) this.tips.show('stack'); this.navigator.updateCurrent(); this.compass.update(); this.neighbours.update(); this.map.updateCurrent(); this.inspector.render(); this.formatbar.render(); this.animPanel.render(); this.panels.update(); this.updateStatus(); });
+    ed.on('slide', () => { if (ed.current.sub !== null) this.tips.show('stack'); this.navigator.updateCurrent(); this.compass.update(); this.neighbours.update(); this.map.updateCurrent(); this.inspector.render(); this.formatbar.render(); this.animPanel.render(); this.panels.update(); this.updateStatus(); if (this.animMode) this.editor.stage.primeAnimations(); });
     ed.on('change', ({ tops, label }) => {
       if (tops === null || label === 'Add slide' || label === 'Delete slide' || label === 'Move slide' || label === 'restore' || label === 'Duplicate slide') {
         this.navigator.render();
@@ -943,17 +961,6 @@ export class App {
   }
 
   private wireGlobalEvents(): void {
-    // A click on the background — anywhere on the canvas that is not the slide,
-    // an object or a piece of furniture — switches between the light and dark room.
-    this.els.center.addEventListener('click', (ev) => {
-      if (ev.detail > 1) return; // the second click of a double-click must not undo the first
-      const t = ev.target as HTMLElement | null;
-      if (t?.closest('.lec-neighbour, .lec-quietbar, .lec-tools, .lec-panels, .lec-map, .lec-banner, .lec-modal-backdrop')) return;
-      if (this.editor.textSession || !this.editor.ready) return;
-      if (this.editor.onSlide(ev.clientX, ev.clientY)) return;
-      this.toggleDark();
-      this.tips.show('room');
-    });
     window.addEventListener('keydown', (ev) => this.handleKey(ev));
     const unpeek = () => this.root.classList.remove('lec-peek');
     window.addEventListener('keyup', (ev) => { if (ev.key === ' ') unpeek(); });
@@ -1034,6 +1041,27 @@ export class App {
     if (mod && ev.shiftKey && lower === 'n') { stop(); this.showNewSlideMenu({ x: window.innerWidth / 2, y: 80 }); return; }
     if (key === '?' || (ev.shiftKey && key === '/')) { stop(); this.showShortcuts(); return; }
     if (navFocused) return; // the navigator handles its own keys
+
+    // The animation room looks at animations, it does not touch the deck: the keys
+    // that would nudge, retype, duplicate or delete stand aside, and the arrows go
+    // back to meaning "previous / next slide".
+    if (this.animMode && !(mod && lower === 's')) {
+      if (key.startsWith('Arrow') || key === 'PageUp' || key === 'PageDown' || key === ' ' || key === 'Home' || key === 'End') {
+        stop();
+        if (key === 'Home') {
+          const first = ed.slideRefs()[0];
+          if (first) ed.goTo(first);
+        } else if (key === 'End') {
+          const last = ed.slideRefs().at(-1);
+          if (last) ed.goTo(last);
+        } else if (key === 'ArrowLeft' || key === 'ArrowUp' || key === 'PageUp') {
+          ed.prev();
+        } else {
+          ed.next();
+        }
+      }
+      return;
+    }
 
     const hasSel = ed.selection().length > 0;
     if (mod && lower === 'a') { stop(); ed.selectAll(); return; }

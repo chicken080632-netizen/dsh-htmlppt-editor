@@ -16,7 +16,8 @@ import { escapeHtml, isStack, slideLabel } from '../deck/html';
 import { SECTION_ATTR, sectionsOf, type DeckSection } from '../deck/sections';
 import type { SlideRef } from '../stage/Stage';
 import { promptDialog } from './Dialogs';
-import { debounce, h, svgIcon } from './dom';
+import { debounce, h, svgIcon, } from './dom';
+import { tf } from './i18n';
 import { icons } from './icons';
 import { showMenu } from './Menu';
 
@@ -100,7 +101,7 @@ export class MapView {
     this.grid.replaceChildren();
     if (!ed.ready || !ed.doc.length) {
       this.grid.appendChild(h('div', { class: 'lec-nav-empty' }, 'No slides yet.'));
-      this.countEl.textContent = '';
+      this.countEl.textContent = tf('');
       return;
     }
     const tops = ed.doc.slides.map((s) => s.el);

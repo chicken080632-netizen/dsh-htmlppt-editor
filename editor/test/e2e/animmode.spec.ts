@@ -27,15 +27,27 @@ test.describe('the animation room', () => {
     await expect(page.locator(PANEL)).toBeHidden();
   });
 
-  test('opens from the toolbar, and lets the deck animate there', async ({ page }) => {
+  test('opens from the toolbar and shows the slide finished, not blank', async ({ page }) => {
     await openDeck(page);
     await goToSlide(page, 1);
     await page.locator('.lec-btn[data-action="anim"]').click();
 
     await expect(page.locator('#app')).toHaveClass(/lec-animmode/);
     await expect(page.locator(PANEL)).toBeVisible();
-    const playing = await page.frameLocator(FRAME).locator('html').evaluate((el) => el.classList.contains('lec-no-anim'));
-    expect(playing).toBe(false);
+    // The room holds the deck too: what plays in there is the row you click, not
+    // the deck's own timeline.
+    const frame = page.frameLocator(FRAME).locator('html');
+    expect(await frame.evaluate((el) => el.classList.contains('lec-no-anim'))).toBe(true);
+    expect(await frame.evaluate((el) => el.classList.contains('lec-animroom'))).toBe(true);
+    // And nothing is left invisible: an empty canvas is the bug this room had.
+    const hidden = await page.frameLocator(FRAME).locator('section').nth(1).evaluate((el) =>
+      Array.from(el.querySelectorAll<HTMLElement>('*')).filter((node) => {
+        const style = getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        return Number(style.opacity) < 0.05;
+      }).length,
+    );
+    expect(hidden).toBe(0);
   });
 
   test('lists what animates on the slide, in play order', async ({ page }) => {

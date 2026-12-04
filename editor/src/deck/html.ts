@@ -24,7 +24,7 @@ export function resolvePath(root: Element, path: number[]): Element | null {
 }
 
 /** Classes reveal.js adds to slide content at runtime that must never reach the file. */
-const RUNTIME_CLASSES = new Set(['present', 'past', 'future', 'visible', 'current-fragment', 'stack', 'lec-final']);
+const RUNTIME_CLASSES = new Set(['present', 'past', 'future', 'visible', 'current-fragment', 'stack', 'lec-final', 'lec-anim-restart', 'lec-replaying']);
 const RUNTIME_ATTRS = ['data-lid', 'contenteditable', 'spellcheck', 'aria-hidden', 'hidden', 'data-index-h', 'data-index-v', 'data-lec-editing'];
 
 /**

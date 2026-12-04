@@ -30,7 +30,7 @@
   --banner-ink: #7a5a12;
   --banner-line: #c79a2a;
   --radius: 8px;
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --toolbar-h: 46px;
   --status-h: 26px;
@@ -694,6 +694,29 @@ textarea.lec-field { height: auto; padding: 6px 7px; resize: vertical; font-fami
 #app.lec-animmode .lec-inspector { display: none; }
 #app.lec-animmode .lec-formatbar { display: none !important; }
 #app.lec-animmode .lec-stage-frame { pointer-events: none; }
+/* Only animation work happens here: the buttons that add, move, recolour or
+   retype an element are out of reach until the room is left. */
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="undo"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="redo"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="newslide"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="text"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="title"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="bullets"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="ainote"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="image"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="shape"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="more"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="arrange"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="bold"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="italic"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="underline"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="strike"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="link"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="done"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="snap"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="notes"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="ul"],
+#app.lec-animmode .lec-toolbar .lec-btn[data-action="ol"] { display: none; }
 #app.lec-animmode .lec-panels { display: none; }
 
 /* While a presentation is open, this tab's live decks compete with it for the
@@ -701,3 +724,30 @@ textarea.lec-field { height: auto; padding: 6px 7px; resize: vertical; font-fami
    Out of the rendering tree they get no frames at all. */
 #app.lec-presenting .lec-stage-frame,
 #app.lec-presenting .lec-thumb-wrap iframe { display: none; }
+
+/* ?chrome=1 — every piece of furniture outlined, so a stray strip can be named. */
+#app.lec-debug-chrome .lec-toolbar,
+#app.lec-debug-chrome .lec-navigator,
+#app.lec-debug-chrome .lec-stage-wrap,
+#app.lec-debug-chrome .lec-stage-frame,
+#app.lec-debug-chrome .lec-neighbour,
+#app.lec-debug-chrome .lec-quietbar,
+#app.lec-debug-chrome .lec-counter,
+#app.lec-debug-chrome .lec-inspector,
+#app.lec-debug-chrome .lec-anim-panel,
+#app.lec-debug-chrome .lec-compass,
+#app.lec-debug-chrome .lec-panels {
+  outline: 2px solid #ff2d55 !important;
+  outline-offset: -2px !important;
+}
+
+/* Chinese chrome: the same layout, with spacing tuned for CJK metrics. */
+html.lec-zh { font-size: 13.5px; }
+html.lec-zh .lec-toolbar .lec-btn { letter-spacing: 0; padding: 0 9px; }
+html.lec-zh .lec-section-title { letter-spacing: .04em; }
+html.lec-zh .lec-menu { min-width: 216px; }
+html.lec-zh .lec-menu-item, html.lec-zh .lec-menu button { line-height: 1.65; }
+html.lec-zh .lec-insp-empty { line-height: 1.8; }
+html.lec-zh .lec-anim-hint { line-height: 1.75; }
+html.lec-zh .lec-crumb, html.lec-zh .lec-crumbs { font-family: var(--font); }
+html.lec-zh .lec-tab { letter-spacing: .02em; }

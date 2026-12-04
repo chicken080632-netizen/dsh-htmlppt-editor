@@ -62,9 +62,9 @@ const TIPS: Record<TipId, Tip> = {
     place: 'below',
   },
   room: {
-    text: 'That was the background — click it again for the other room.',
-    anchor: (app) => rectOf(app.editor.slideBoxOnPage()),
-    place: 'above',
+    text: 'The moon and sun button in the toolbar switches the room; the background no longer does.',
+    anchor: (app) => app.toolbarButtonRect('theme'),
+    place: 'below',
   },
 };
 

@@ -1,7 +1,8 @@
 /** The top toolbar. */
 
 import type { App } from '../app/App';
-import { h, svgIcon, modKey } from './dom';
+import { h, svgIcon, modKey, } from './dom';
+import { tf, zh } from './i18n';
 import { icons, type IconName } from './icons';
 import { showMenu, type MenuItem } from './Menu';
 
@@ -42,8 +43,8 @@ export class Toolbar {
       this.btn('menu', 'lectern', null, 'Lectern menu', (e) => this.appMenu(e.currentTarget as HTMLElement), { caret: true, cls: 'lec-brand', popup: 'menu' }),
       sep(),
       group(
-        this.btn('undo', 'undo', null, `Undo (${M}Z)`, () => ed().undo()),
-        this.btn('redo', 'redo', null, `Redo (${M}⇧Z)`, () => ed().redo()),
+        this.btn('undo', 'undo', null, `${zh('撤销', 'Undo')} (${M}Z)`, () => ed().undo()),
+        this.btn('redo', 'redo', null, `${zh('重做', 'Redo')} (${M}⇧Z)`, () => ed().redo()),
       ),
       sep(),
       group(
@@ -63,13 +64,13 @@ export class Toolbar {
       )),
       (this.textGroup = group(
         sep(),
-        this.btn('bold', 'bold', null, `Bold (${M}B)`, () => ed().textSession?.exec('bold')),
-        this.btn('italic', 'italic', null, `Italic (${M}I)`, () => ed().textSession?.exec('italic')),
-        this.btn('underline', 'underline', null, `Underline (${M}U)`, () => ed().textSession?.exec('underline')),
+        this.btn('bold', 'bold', null, `${zh('加粗', 'Bold')} (${M}B)`, () => ed().textSession?.exec('bold')),
+        this.btn('italic', 'italic', null, `${zh('斜体', 'Italic')} (${M}I)`, () => ed().textSession?.exec('italic')),
+        this.btn('underline', 'underline', null, `${zh('下划线', 'Underline')} (${M}U)`, () => ed().textSession?.exec('underline')),
         this.btn('strike', 'strike', null, 'Strikethrough', () => ed().textSession?.exec('strike')),
         this.btn('ul', 'ul', null, 'Bullet list', () => ed().textSession?.exec('ul')),
         this.btn('ol', 'ol', null, 'Numbered list', () => ed().textSession?.exec('ol')),
-        this.btn('link', 'link', null, `Link (${M}K)`, () => ed().textSession?.exec('link')),
+        this.btn('link', 'link', null, `${zh('链接', 'Link')} (${M}K)`, () => ed().textSession?.exec('link')),
         this.btn('done', 'check', 'Done', `Finish editing (Esc)`, () => ed().endTextEdit()),
       )),
       h('div', { class: 'lec-spacer' }),
@@ -90,16 +91,23 @@ export class Toolbar {
         this.btn('code', 'code', null, 'Slide HTML', () => app.panels.toggle('html')),
         this.btn('ainotes', 'sparkle', null, 'All notes for AI in this deck', () => app.panels.toggle('ai')),
         this.btn('inspector', 'inspector', null, 'Show/hide inspector', () => app.toggle('inspector')),
-        this.btn('anim', 'anim', null, 'Animation room — watch and step through what animates here', () => app.toggleAnimMode()),
+        this.btn('theme', app.dark ? 'moon' : 'sun', null, 'Light / dark room', () => app.toggleDark()),
+    this.btn('anim', 'anim', null, 'Animation room — watch and step through what animates here', () => app.toggleAnimMode()),
         this.btn('quiet', 'quiet', null, 'Quiet mode — hide the panels, keep the compass (Q)', () => app.toggleQuiet()),
       ),
       sep(),
       group(
         this.btn('present', 'play', 'Present', 'Save and open the presentation in a new tab', () => app.present()),
-        this.btn('save', 'save', 'Save', `Save (${M}S)`, () => void app.save(), { cls: 'lec-warm' }),
+        this.btn('save', 'save', 'Save', `${zh('保存', 'Save')} (${M}S)`, () => void app.save(), { cls: 'lec-warm' }),
       ),
     );
     this.update();
+  }
+
+  /** Where a toolbar button sits, for a tip that points at it. */
+  buttonRect(id: string): DOMRect | null {
+    const button = this.buttons.get(id);
+    return button ? button.getBoundingClientRect() : null;
   }
 
   update(): void {
@@ -116,8 +124,8 @@ export class Toolbar {
     };
     set('undo', ed.history.canUndo);
     set('redo', ed.history.canRedo);
-    this.buttons.get('undo')!.title = `Undo${ed.history.undoLabel ? ' ' + ed.history.undoLabel : ''} (${modKey()}Z)`;
-    this.buttons.get('redo')!.title = `Redo${ed.history.redoLabel ? ' ' + ed.history.redoLabel : ''} (${modKey()}⇧Z)`;
+    this.buttons.get('undo')!.title = `${zh('撤销', 'Undo')}${ed.history.undoLabel ? ' ' + ed.history.undoLabel : ''} (${modKey()}Z)`;
+    this.buttons.get('redo')!.title = `${zh('重做', 'Redo')}${ed.history.redoLabel ? ' ' + ed.history.redoLabel : ''} (${modKey()}⇧Z)`;
     for (const id of ['undo', 'redo']) { const b = this.buttons.get(id)!; b.setAttribute('aria-label', plainLabel(b.title)); }
     set('newslide', ed.ready);
     for (const id of ['text', 'title', 'bullets', 'ainote', 'image', 'shape', 'more']) set(id, has);
@@ -133,13 +141,20 @@ export class Toolbar {
     set('navigator', true, app.visible.navigator);
     set('map', has, app.map.visible);
     set('quiet', true, app.quiet);
+    set('theme', true, app.dark);
+    const theme = this.buttons.get('theme');
+    if (theme) {
+      theme.replaceChildren(svgIcon(icons[app.dark ? 'moon' : 'sun']));
+      theme.title = app.dark ? zh('切换到明亮房间', 'Switch to the light room') : zh('切换到黑暗房间', 'Switch to the dark room');
+      theme.setAttribute('aria-label', plainLabel(theme.title));
+    }
     set('anim', has, app.animMode);
     set('inspector', true, app.visible.inspector);
     set('notes', has, app.panels.visible && app.panels.tab === 'notes');
     set('code', has, app.panels.visible && app.panels.tab === 'html');
     set('ainotes', has, app.panels.visible && app.panels.tab === 'ai');
     set('zoomin', has); set('zoomout', has);
-    this.zoomVal.textContent = app.zoom === 1 ? 'fit' : `${Math.round(app.zoom * 100)}%`;
+    this.zoomVal.textContent = tf(app.zoom === 1 ? 'fit' : `${Math.round(app.zoom * 100)}%`);
   }
 
   private appMenu(anchor: HTMLElement): void {

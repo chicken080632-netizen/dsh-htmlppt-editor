@@ -11,6 +11,7 @@
  */
 
 import type { App } from '../app/App';
+import { zh } from './i18n';
 import { collectAiNotes } from '../deck/aiNotes';
 import { h, modKey, svgIcon } from './dom';
 import { icons, type IconName } from './icons';
@@ -52,8 +53,8 @@ export class Tools {
     const unsaved = ed.ready && ed.doc.dirty;
     this.dot.classList.toggle('lec-on', pending > 0 || unsaved);
     this.button.title = pending
-      ? `Tools — ${pending} note${pending === 1 ? '' : 's'} waiting`
-      : unsaved ? 'Tools — unsaved' : 'Tools';
+      ? zh(`工具 · ${pending} 条便签待处理`, `Tools — ${pending} note${pending === 1 ? '' : 's'} waiting`)
+      : unsaved ? zh('工具 · 有未保存的修改', 'Tools — unsaved') : zh('工具', 'Tools');
   }
 
   private fill(): void {

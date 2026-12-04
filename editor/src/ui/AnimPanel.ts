@@ -1,6 +1,7 @@
 import type { App } from '../app/App';
-import { collectAnimations, replayAnimation, type SlideAnimation } from '../stage/animations';
-import { h } from './dom';
+import { collectAnimations, spotlight, type SlideAnimation } from '../stage/animations';
+import { h, } from './dom';
+import { tf } from './i18n';
 
 const KIND_LABEL: Record<SlideAnimation['kind'], string> = {
   anim: 'entrance',
@@ -74,7 +75,7 @@ export class AnimPanel {
       (el) => this.app.editor.stage.animName(el),
     );
     this.el.hidden = false;
-    this.count.textContent = this.current.length === 1 ? '1 animation' : `${this.current.length} animations`;
+    this.count.textContent = tf(this.current.length === 1 ? '1 animation' : `${this.current.length} animations`);
     this.playBtn.disabled = this.current.length === 0;
 
     if (!this.current.length) {
@@ -111,14 +112,36 @@ export class AnimPanel {
     if (!entry || !entry.el.isConnected) return;
     this.active = index;
     this.markActive();
-    replayAnimation(entry.el, entry.el.ownerDocument?.defaultView ?? null);
+    // Select first, then play: selecting settles the stage, and settling stills
+    // whatever the deck has running — the replay must come after that.
     this.app.editor.select([entry.el], 'replace');
+    this.play(entry.el, index);
+  }
+
+  /**
+   * A row is a step of the slide's timeline: show the slide as it stands after
+   * that step, so the row says something about the page rather than flashing one
+   * element. Only when the deck offers no step hook at all does the single element
+   * get replayed.
+   */
+  private play(el: Element, index = -1): void {
+    const stage = this.app.editor.stage;
+    if (index >= 0 && stage.showStep(index)) return;
+    const win = el.ownerDocument?.defaultView ?? null;
+    if (stage.replayElement(el)) return;
+    // Nothing to replay for this element: point at it rather than replaying the
+    // whole slide, which would reset every other element on the page.
+    spotlight(el, win);
   }
 
   /** The whole slide, from the top: every entrance again, in order. */
   private playAll(): void {
+    this.active = -1;
+    this.markActive();
+    if (this.app.editor.stage.replaySlide()) return;
+    // A deck with no play hook of its own: replay what we can reach, one by one.
     for (const entry of this.current) {
-      if (entry.el.isConnected) replayAnimation(entry.el, entry.el.ownerDocument?.defaultView ?? null);
+      if (entry.el.isConnected) this.play(entry.el);
     }
   }
 }

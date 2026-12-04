@@ -1,8 +1,13 @@
 /** Tiny DOM builder used by the editor UI. */
 
+import { t } from './i18n';
+
 type Child = Node | string | number | null | undefined | false | Child[];
 
 export type Attrs = Record<string, unknown> | null;
+
+/** Attributes whose value is read out to the person, so they get translated. */
+const SPOKEN = new Set(['title', 'aria-label', 'placeholder', 'alt']);
 
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Attrs, ...children: Child[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
@@ -15,7 +20,7 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Attrs, 
       else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
       else if (k === 'html') el.innerHTML = String(v);
       else if (k in el && (typeof v === 'boolean' || k === 'value' || k === 'checked' || k === 'selected' || k === 'disabled')) (el as unknown as Record<string, unknown>)[k] = v;
-      else el.setAttribute(k, v === true ? '' : String(v));
+      else el.setAttribute(k, v === true ? '' : SPOKEN.has(k) ? t(String(v)) : String(v));
     }
   }
   append(el, children);
@@ -26,7 +31,7 @@ export function append(el: Node, children: Child[]): void {
   for (const c of children) {
     if (c === null || c === undefined || c === false) continue;
     if (Array.isArray(c)) { append(el, c); continue; }
-    el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+    el.appendChild(typeof c === 'string' ? document.createTextNode(t(c)) : typeof c === 'number' ? document.createTextNode(String(c)) : c);
   }
 }
 

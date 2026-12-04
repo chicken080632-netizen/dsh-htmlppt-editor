@@ -17,7 +17,8 @@
  */
 
 import type { App } from '../app/App';
-import { fmtNum, h, svgIcon, toHex } from './dom';
+import { fmtNum, h, svgIcon, toHex, } from './dom';
+import { tf } from './i18n';
 import { numberField } from './fields';
 import { icons, type IconName } from './icons';
 import type { TextSession } from '../stage/textEditing';
@@ -393,7 +394,7 @@ export class FormatBar {
     const first = sel[0];
     const live = first ? this.stage().liveOf(first) as HTMLElement | null : null;
     if (!live) { this.hide(); return; }
-    this.objTag.textContent = sel.length > 1 ? `${sel.length} objects` : describe(first);
+    this.objTag.textContent = tf(sel.length > 1 ? `${sel.length} objects` : describe(first));
     this.objTag.title = sel.length > 1 ? 'Multiple objects' : `<${first.tagName.toLowerCase()}>`;
     const cs = this.stage().computed(live);
     const set = (input: HTMLInputElement, value: string) => {

@@ -58,6 +58,8 @@ export const icons = {
   eye: wrap('<path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>'),
   eyeOff: wrap('<path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8zM2 2l12 12"/>'),
   rotate: wrap('<path d="M13 8a5 5 0 1 1-1.5-3.5"/><path d="M13 2v3h-3"/>'),
+  sun: wrap('<circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.3 3.3l1.3 1.3M11.4 11.4l1.3 1.3M12.7 3.3l-1.3 1.3M4.6 11.4l-1.3 1.3"/>'),
+  moon: wrap('<path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z"/>'),
   more: wrap('<circle cx="3" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="13" cy="8" r="1.2" fill="currentColor"/>'),
   upload: wrap('<path d="M8 11V3M4.5 6.5 8 3l3.5 3.5M3 13h10"/>'),
   download: wrap('<path d="M8 3v8M4.5 7.5 8 11l3.5-3.5M3 13h10"/>'),

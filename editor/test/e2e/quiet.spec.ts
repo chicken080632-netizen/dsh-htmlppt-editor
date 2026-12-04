@@ -196,17 +196,24 @@ test.describe('tips', () => {
 });
 
 test.describe('the light and the dark room', () => {
-  test('a click on the background switches, and switches back', async ({ page }) => {
+  test('the theme button switches the room, and the background no longer does', async ({ page }) => {
     await openDeck(page);
     const isDark = () => page.evaluate(() => document.documentElement.classList.contains('lec-dark'));
     expect(await isDark()).toBe(false); // off-white by default
+    // A click on the surround used to flip the room — clicking near the edge of a
+    // slide changed the theme instead of doing nothing, which is the trap this
+    // button replaced.
     const above = await page.evaluate(() => {
       const b = window.lectern.editor.slideBoxOnPage();
       return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top - 12) };
     });
     await page.mouse.click(above.x, above.y);
+    expect(await isDark()).toBe(false);
+    const button = page.locator('.lec-toolbar .lec-btn[data-action="theme"]');
+    await button.click();
     expect(await isDark()).toBe(true);
-    await page.mouse.click(above.x, above.y);
+    expect(await button.getAttribute('aria-pressed')).toBe('true');
+    await button.click();
     expect(await isDark()).toBe(false);
   });
 
