@@ -30,6 +30,24 @@ export const FINAL_CLASS = 'lec-final';
 /** The rule that does the pinning; injected wherever `FINAL_CLASS` is applied. */
 export const FINAL_CSS = `.lec-final { opacity: 1 !important; transform: none !important; visibility: visible !important; }`;
 
+/**
+ * The other half of a step preview: an element that has not entered yet.
+ *
+ * Showing "the slide after step N" means the elements after N must look like they did
+ * before the deck played them — and the deck cannot be asked for that, because asking
+ * it to play step 1 plays the whole cascade. This pins those elements out of sight
+ * instead, which is deck-independent and instant.
+ */
+export const NOTYET_CLASS = 'lec-notyet';
+
+export const NOTYET_CSS = `.lec-notyet { opacity: 0 !important; visibility: hidden !important; transform: none !important; }`;
+
+/** Takes every element of a slide out of the "not yet" state. */
+export function clearNotYet(section: Element | null | undefined): void {
+  if (!section) return;
+  for (const el of section.querySelectorAll(`.${NOTYET_CLASS}`)) el.classList.remove(NOTYET_CLASS);
+}
+
 export function revealFinalState(win: Window, section: Element): void {
   if (!section.isConnected) return;
   const box = section.getBoundingClientRect();

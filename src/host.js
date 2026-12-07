@@ -340,13 +340,21 @@ function collectDecks(root) {
       }
       if (!entry.isFile() || !/\.html?$/i.test(entry.name)) continue
       let isDeck = false
+      let isCard = false
+      let isPage = false
       try {
         const info = statSync(full)
-        if (info.size <= 8_000_000) isDeck = DECK_MARK.test(readFileSync(full, 'utf8').slice(0, 400_000))
+        if (info.size <= 8_000_000) {
+          const html = readFileSync(full, 'utf8').slice(0, 400_000)
+          isCard = /<html\b[^>]*\bdata-medium\s*=\s*["']card["']/i.test(html)
+            && /<section\b[^>]*\bclass\s*=\s*["'][^"']*\bposter\b/i.test(html)
+          isPage = /<html\b[^>]*\bdata-medium\s*=\s*["']page["']/i.test(html)
+          isDeck = isCard || isPage || DECK_MARK.test(html)
+        }
       } catch {
         // 读不了就按普通 html 列出来。
       }
-      found.push({ rel: relative(root, full).split(sep).join('/'), name: entry.name, deck: isDeck })
+      found.push({ rel: relative(root, full).split(sep).join('/'), name: entry.name, deck: isDeck, card: isCard, page: isPage })
     }
   }
   walk(root, 0)

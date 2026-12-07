@@ -106,7 +106,14 @@ export class ThumbnailRenderer {
       clone.classList.remove('lec-textmode');
       const attrs = Array.from(root.attributes).filter((a) => a.name !== 'style').map((a) => `${a.name}="${escapeAttr(a.name === 'class' ? a.value.replace(/\blec-\S+/g, '') : a.value)}"`).join(' ');
       const tag = root.tagName.toLowerCase();
-      html = `<!doctype html><html class="${escapeAttr(htmlEl.className.replace(/\blec-\S+/g, ''))}"><head>${this.headHtml()}</head>` +
+      const cardAttrs = stage.isCardDeck ? Array.from(htmlEl.attributes)
+        .filter(({ name }) => name.startsWith('data-'))
+        .map(({ name, value }) => ` ${name}="${escapeAttr(value)}"`).join('') : '';
+      const cardStyles = stage.isCardDeck ? `<style>
+        html, body { width: ${Number(iframe.width)}px; height: ${Number(iframe.height)}px; padding: 0 !important; }
+        .lec-slides { display: block !important; padding: 0 !important; margin: 0 !important; }
+      </style>` : '';
+      html = `<!doctype html><html class="${escapeAttr(htmlEl.className.replace(/\blec-\S+/g, ''))}"${cardAttrs}><head>${this.headHtml()}${cardStyles}</head>` +
         `<body class="${escapeAttr(body.className)}"><${tag} ${attrs} class="lec-slides ${escapeAttr(root.className.replace(/\blec-\S+/g, ''))}">` +
         `<div class="lec-bg" style="${escapeAttr(bg)}"></div>${clone.outerHTML}</${tag}></body></html>`;
     } else {

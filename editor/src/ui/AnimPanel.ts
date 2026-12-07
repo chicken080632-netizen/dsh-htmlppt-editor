@@ -25,6 +25,7 @@ export class AnimPanel {
   private readonly playBtn: HTMLButtonElement;
   private current: SlideAnimation[] = [];
   private active = -1;
+  private playback = 0;
 
   constructor(readonly app: App) {
     this.count = h('span', { class: 'lec-anim-count' });
@@ -115,27 +116,35 @@ export class AnimPanel {
     // Select first, then play: selecting settles the stage, and settling stills
     // whatever the deck has running — the replay must come after that.
     this.app.editor.select([entry.el], 'replace');
-    this.play(entry.el, index);
+    void this.playPicked(entry.el);
   }
 
   /**
-   * A row is a step of the slide's timeline: show the slide as it stands after
-   * that step, so the row says something about the page rather than flashing one
-   * element. Only when the deck offers no step hook at all does the single element
-   * get replayed.
+   * A row is one object's entrance, the way PowerPoint reads it: the rest of the
+   * slide stays exactly as it is — finished, on screen — and only the element you
+   * picked plays again. "Play slide" is the button that runs the page from the top.
    */
-  private play(el: Element, index = -1): void {
+  private async play(el: Element): Promise<void> {
     const stage = this.app.editor.stage;
-    if (index >= 0 && stage.showStep(index)) return;
     const win = el.ownerDocument?.defaultView ?? null;
-    if (stage.replayElement(el)) return;
+    if (await stage.replayElement(el) || !this.app.animMode || !el.isConnected) return;
     // Nothing to replay for this element: point at it rather than replaying the
     // whole slide, which would reset every other element on the page.
     spotlight(el, win);
   }
 
+  private async playPicked(el: Element): Promise<void> {
+    const playback = ++this.playback;
+    await this.app.editor.stage.primeAnimations();
+    if (playback === this.playback && this.app.animMode && el.isConnected) await this.play(el);
+  }
+
   /** The whole slide, from the top: every entrance again, in order. */
-  private playAll(): void {
+  private async playAll(): Promise<void> {
+    const playback = ++this.playback;
+    const entries = this.current;
+    await this.app.editor.stage.primeAnimations();
+    if (playback !== this.playback || !this.app.animMode || entries !== this.current) return;
     this.active = -1;
     this.markActive();
     if (this.app.editor.stage.replaySlide()) return;

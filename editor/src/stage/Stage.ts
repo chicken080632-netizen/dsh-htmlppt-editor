@@ -25,8 +25,15 @@
 
 import { DeckDocument } from '../deck/DeckDocument';
 import { cleanRuntimeArtifacts, isStack, patchInlineStyle, pathOf, resolvePath } from '../deck/html';
-import { type CapturedAnimation, captureAnimations, playCaptured } from './animations';
-import { FINAL_CLASS, FINAL_CSS, clearFinalState, revealFinalState } from './finalState';
+import { type CapturedAnimation, captureAnimations, collectAnimations, playCaptured } from './animations';
+import {
+  FINAL_CLASS,
+  FINAL_CSS,
+  NOTYET_CSS,
+  clearFinalState,
+  clearNotYet,
+  revealFinalState,
+} from './finalState';
 
 export interface RevealApi {
   isReady(): boolean;
@@ -128,10 +135,8 @@ export class Stage {
   private capturedTop = -1;
 
   /** The slide already walked once to record its entrances. */
-  private primedTop = -1;
-
-  /** Start values of a deck that animates with inline styles and CSS transitions. */
-  private scripted = new Map<Element, { from: { opacity: string; transform: string }; duration: number }>();
+  private primedSection: Element | null = null;
+  private priming: Promise<void> | null = null;
 
   /** Animations the animation room started for one row, which a settle must not cut short. */
   private replayOwned = new Set<Animation>();
@@ -211,8 +216,8 @@ export class Stage {
       this.liveRoot = root as HTMLElement;
       // Does the deck page run its own navigation? Ask before we install the
       // guards that swallow arrow keys.
-      this.external = await this.detectExternalDriver(root as HTMLElement);
-      if (!this.external) this.learnPlainConventions();
+      this.external = !this.isCardDeck && await this.detectExternalDriver(root as HTMLElement);
+      if (!this.external && !this.isCardDeck) this.learnPlainConventions();
     }
     this.liveRoot.classList.add('lec-slides');
     this.reconcile();
@@ -324,13 +329,14 @@ export class Stage {
       /* A deck's entrance animations are the one expensive thing on the canvas:
          they repaint the whole slide, inside a scaled frame, on every frame. While
          editing they are off, and slides simply arrive in their finished state. */
-      .lec-editing.lec-no-anim, .lec-editing.lec-no-anim *:not(.lec-replaying) { animation: none !important; }
+      .lec-editing.lec-no-anim, .lec-editing.lec-no-anim *:not(.lec-replaying):not(.lec-read-keyframes) { animation: none !important; }
       /* The animation room shows the deck, it does not edit it: nothing inside the
          frame takes a pointer, so nothing can be dragged, retyped or recoloured. */
       .lec-animroom, .lec-animroom * { pointer-events: none !important; user-select: none !important; }
       /* Slides that animate themselves arrive empty; revealFinalState marks what is
          still invisible with this class so the editor shows the finished slide. */
       ${FINAL_CSS}
+     ${NOTYET_CSS}
       /* Replaying one animation from the strip below the canvas: a deck that
          animates with JS has nothing to restart, so the element gets an outline
          that says "this one, here" instead. */
@@ -367,6 +373,12 @@ export class Stage {
       .lec-editing [data-ai-note="done"] > p + p { border-top-color: rgba(47,125,58,.3); }
       .lec-editing [data-ai-note="done"][data-ai-reply]::after { content: "✓ AI · " attr(data-ai-reply); display: block; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #9ad197; font-weight: 500; color: #2f7d3a; }
     `;
+    if (this.isCardDeck) {
+      style.textContent += `
+        html.lec-editing, html.lec-editing body { margin: 0 !important; padding: 0 !important; overflow: hidden !important; }
+        .lec-editing .lec-slides { display: block !important; margin: 0 !important; padding: 0 !important; }
+      `;
+    }
     this.doc.head.appendChild(style);
   }
 
@@ -556,6 +568,8 @@ export class Stage {
     return out;
   }
 
+  get isCardDeck(): boolean { return this.doc.documentElement.dataset.medium === "card"; }
+
   get current(): SlideRef { return this._current; }
 
   private syncCurrentFromReveal(): void {
@@ -592,7 +606,8 @@ export class Stage {
       const el = s as HTMLElement;
       const on = i === this._current.top;
       if (this.activeClass) el.classList.toggle(this.activeClass, on);
-      el.style.setProperty('display', on ? this.activeDisplay : 'none', 'important');
+      if (on && this.isCardDeck) el.style.removeProperty('display');
+      else el.style.setProperty('display', on ? this.activeDisplay : 'none', 'important');
       if (on) {
         el.style.setProperty('opacity', '1', 'important');
         el.style.setProperty('visibility', 'visible', 'important');
@@ -601,6 +616,10 @@ export class Stage {
         el.style.removeProperty('visibility');
       }
     });
+    if (this.isCardDeck) {
+      const card = sections[this._current.top] as HTMLElement | undefined;
+      if (card?.offsetWidth && card.offsetHeight) this.setLogicalSize(card.offsetWidth, card.offsetHeight);
+    }
     this.showAllFragments();
   }
 
@@ -833,6 +852,8 @@ export class Stage {
   }
 
   private revealFinalStateOf(top: number): void {
+    const current = this.liveTopSections()[top];
+    clearNotYet(current);
     const sections = this.liveTopSections();
     const section = sections[top];
     if (!section) return;
@@ -935,105 +956,78 @@ export class Stage {
     }
   }
 
-  /**
-   * Shows the slide as it looks after step N: the deck is put back to its entered
-   * state, walked forward N steps through its own hook, and held there.
-   *
-   * This is what a row means in the animation room — a step of the slide's
-   * timeline, not an isolated flash. It is instant on purpose: the steps are
-   * advanced and then stilled, so clicking row 4 answers at once and does not make
-   * the room wait out four animations.
-   */
-  showStep(step: number): boolean {
-    const win = this.win as Window & {
-      __playSlide?: (index: number) => void;
-      __pipeAdvance?: () => boolean;
-    } | null;
-    const section = this.liveSection(this._current);
-    if (!section || !win || typeof win.__playSlide !== 'function') return false;
-    const top = this.liveTopSections().indexOf(section);
-    if (top < 0) return false;
-    this.lastReplayAt = Date.now();
-    clearFinalState(section);
-    try {
-      win.__playSlide(top);
-    } catch {
-      return false;
-    }
-    if (typeof win.__pipeAdvance === 'function' && step > 0) {
-      for (let i = 0; i < step; i += 1) {
-        let moved = false;
-        try {
-          moved = win.__pipeAdvance() === true;
-        } catch {
-          moved = false;
-        }
-        if (!moved) break;
-      }
-    }
-    // Steps up to the clicked row are shown finished; the ones after it keep the
-    // deck's own "not yet" look. Pinning the whole slide would make every row look
-    // like the last one, which is exactly what a step preview must not do.
-    const marked = [...section.querySelectorAll('[data-anim]')];
-    marked.forEach((el, i) => {
-      if (i <= step) el.classList.add(FINAL_CLASS);
-      else el.classList.remove(FINAL_CLASS);
-    });
-    this.stopDeckAnimations();
-    return true;
-  }
+
 
   /**
-   * Plays one element's own entrance again and leaves the rest of the slide alone.
+   * Plays one element's entrance again, with the rest of the slide left alone.
    *
-   * The record taken while priming is preferred, but only when it really starts
-   * below full opacity: a deck that had already run its entrance leaves a record
-   * that runs 1 → 1, and replaying that looks exactly like nothing happening. When
-   * no usable record exists, the element is walked in from a plain fade and rise,
-   * so a row always answers with motion and the slide is never reset.
+   * This is the PowerPoint reading of a row: the other objects stay exactly as
+   * they are (finished, on screen), and only the element you picked moves. So
+   * the slide is pinned to its finished state first, and the picked element is
+   * the single thing taken out of it and brought back in.
+   *
+   * Prefer the deck's recorded keyframes and scripted motion. A generic preview
+   * remains available when the deck does not expose a replayable effect.
    */
-  replayElement(el: Element): boolean {
+  async replayElement(el: Element): Promise<boolean> {
+    await this.primeAnimations();
+    if (!this.animRoom || !this.liveSection(this._current)?.contains(el)) return false;
     if (!this.doc.contains(el)) return false;
     this.lastReplayAt = Date.now();
     type Animatable = Element & { getAnimations?: (options?: { subtree?: boolean }) => Animation[] };
     const host = el as HTMLElement;
-    const pinned = el.classList.contains(FINAL_CLASS);
-    if (pinned) clearFinalState(host);
+    const section = this.liveSection(this._current);
+    if (section) {
+      // Everything else goes to — and stays at — its finished state.
+      clearNotYet(section);
+      for (const entry of collectAnimations(section, this.win, (item) => this.animName(item))) {
+        entry.el.classList.add(FINAL_CLASS);
+      }
+    }
+    clearFinalState(host);
     const repin = (): void => {
-      if (pinned) host.classList.add(FINAL_CLASS);
+      host.classList.add(FINAL_CLASS);
     };
     const done = (duration: number): true => {
       this.win.setTimeout(repin, duration + 140);
       return true;
     };
-    const hiddenStart = (opacity: string | number | null | undefined): boolean => {
-      const value = Number.parseFloat(String(opacity ?? '1'));
-      return Number.isFinite(value) && value < 0.95;
-    };
-
-    const captured = this.captured.get(el);
-    if (captured?.length) {
-      const first = captured[0]?.keyframes?.[0] as Keyframe | undefined;
-      const from = typeof first?.opacity === 'number' ? String(first.opacity) : first?.opacity;
-      const moves = Boolean(first?.transform && first.transform !== 'none');
-      if ((hiddenStart(from) || moves) && playCaptured(captured)) {
-        const duration = Math.max(...captured.map((entry) => Number(entry.timing.duration) || 0));
-        for (const animation of (el as Animatable).getAnimations?.({ subtree: false }) ?? []) this.replayOwned.add(animation);
-        return done(duration);
+    // A marker can label a group whose recipe animates its children. Stop at
+    // nested rows so that each animation still belongs to just one row.
+    const rows = new Set(collectAnimations(section, this.win, (item) => this.animName(item)).map(({ el }) => el));
+    const targets = [host, ...Array.from(host.querySelectorAll('*'))].filter((target) => {
+      for (let node: Element | null = target; node && node !== host; node = node.parentElement) {
+        if (rows.has(node)) return false;
       }
+      return true;
+    });
+    const cssTargets = targets.filter((target) => {
+      const name = this.animName(target);
+      return !this.captured.has(target) && name && name !== 'none';
+    });
+    for (const target of cssTargets) target.classList.add('lec-read-keyframes');
+    let css: Map<Element, CapturedAnimation[]>;
+    try {
+      css = cssTargets.length ? captureAnimations(section) : new Map();
+    } finally {
+      for (const target of cssTargets) target.classList.remove('lec-read-keyframes');
     }
-
-    const plan = this.scripted.get(el);
-    if (plan && hiddenStart(plan.from.opacity)) {
-      try {
-        const played = host.animate(
-          [{ opacity: plan.from.opacity, transform: plan.from.transform || 'none' }, { opacity: '1', transform: 'none' }],
-          { duration: plan.duration, easing: 'cubic-bezier(.22, 1, .36, 1)' },
-        );
-        this.replayOwned.add(played);
-        return done(plan.duration);
-      } catch {
-        /* fall through to the live list */
+    const captured = targets.flatMap((target) => this.captured.get(target) ?? css.get(target) ?? []);
+    if (captured.length) {
+      for (const { el: target } of captured) target.classList.remove(FINAL_CLASS);
+      const played = playCaptured(captured);
+      if (played.length) {
+        for (const animation of played) this.replayOwned.add(animation);
+        void Promise.allSettled(played.map((animation) => animation.finished)).then(() => {
+          for (const animation of played) this.replayOwned.delete(animation);
+          if (this.animRoom && section === this.liveSection(this._current)) {
+            for (const animation of played) {
+              // Cancel preview effects without writing temporary styles into the deck.
+              animation.cancel();
+            }
+          }
+        });
+        return true;
       }
     }
 
@@ -1062,7 +1056,7 @@ export class Stage {
       this.replayOwned.add(played);
       return done(460);
     } catch {
-      if (pinned) host.classList.add(FINAL_CLASS);
+      repin();
       return false;
     }
   }
@@ -1092,9 +1086,9 @@ export class Stage {
     this.stopDeckAnimations();
     // Clear the record for this slide: an element's entry may have been learnt
     // differently before, and the room must never show rows it cannot replay.
-    this.primedTop = -1;
+    this.primedSection = null;
+    this.priming = null;
     this.captured.clear();
-    this.scripted.clear();
     this.primeAnimations();
     // A deck that starts its own animation does so on the frame after the call,
     // so the pins have to go on a few frames later as well.
@@ -1130,6 +1124,10 @@ export class Stage {
   /** Back to editing: the frame takes pointers again. */
   leaveAnimRoom(): void {
     this.animRoom = false;
+    for (const animation of this.replayOwned) animation.cancel();
+    this.replayOwned.clear();
+    this.primedSection = null;
+    this.priming = null;
     try {
       this.doc.documentElement.classList.remove('lec-animroom');
     } catch {
@@ -1137,57 +1135,93 @@ export class Stage {
     }
   }
 
-  primeAnimations(): void {
+  primeAnimations(): Promise<void> {
     const section = this.liveSection(this._current);
     const win = this.win as Window & { __playSlide?: (index: number) => void; __pipeAdvance?: () => boolean };
-    if (!section || !win) return;
+    if (!this.animRoom || !section || typeof win.__playSlide !== 'function') return Promise.resolve();
+    if (this.primedSection === section && this.priming) return this.priming;
     const top = this.liveTopSections().indexOf(section);
-    if (top < 0) return;
-    if (typeof win.__playSlide !== 'function') return;
-    if (this.primedTop === top) return;
-    this.primedTop = top;
-    const remember = (): void => {
-      for (const [el, list] of captureAnimations(section)) this.captured.set(el, list);
-    };
+    if (top < 0) return Promise.resolve();
+    this.primedSection = section;
+    this.captured = new Map();
+    this.priming = this.captureEntrance(section, win, () => win.__playSlide?.(top));
+    return this.priming;
+  }
+
+  private async captureEntrance(
+    section: Element,
+    win: Window & { __pipeAdvance?: () => boolean },
+    play: () => void,
+  ): Promise<void> {
+    const capture = this.captured;
+    const active = () => this.animRoom && this.captured === capture && this.primedSection === section
+      && this.liveSection(this._current) === section;
+    const hasStyleMotion = new Map<HTMLElement, Array<{ time: number; transform: string }>>();
+    const elements = Array.from(section.querySelectorAll<HTMLElement>('*'));
+    const previous = new Map(elements.map((el) => [el, el.style?.transform ?? '']));
+    const start = win.performance.now();
+    let end = start + 300;
+    const tick = () => new Promise<number>((resolve) => win.requestAnimationFrame(resolve));
     try {
-      clearFinalState(section);
-      win.__playSlide(top);
-      remember();
-      // A deck can also animate by writing a start value into the inline style and
-      // letting a CSS transition carry it home — nothing shows up in getAnimations.
-      // Its start values are on the elements right now, before any frame has run.
-      this.scripted = new Map();
-      for (const el of Array.from(section.querySelectorAll<HTMLElement>('[data-anim]'))) {
-        const from = { opacity: el.style.opacity, transform: el.style.transform };
-        const durationRaw = this.win.getComputedStyle(el).transitionDuration || '';
-        const seconds = Math.max(...durationRaw.split(',').map((part) => Number.parseFloat(part) || 0));
-        this.scripted.set(el, { from, duration: seconds > 0 ? seconds * 1000 : 480 });
-      }
-      const advance = win.__pipeAdvance;
-      if (typeof advance === 'function') {
-        for (let step = 0; step < 60; step += 1) {
-          let moved = false;
-          try {
-            moved = advance.call(win) === true;
-          } catch {
-            moved = false;
+      play();
+      // Deck libraries may enqueue their native animation and their JS transform
+      // on different frames. Sample inline transforms without measuring layout.
+      let steps = 0;
+      let moreSteps = typeof win.__pipeAdvance === 'function';
+      let now = start;
+      do {
+        if (moreSteps && steps < 60) {
+          moreSteps = win.__pipeAdvance?.() === true;
+          steps += 1;
+        }
+        for (const [el, list] of captureAnimations(section)) {
+          if (this.captured.has(el)) continue;
+          this.captured.set(el, list);
+          for (const { timing } of list) {
+            const span = (timing.delay ?? 0) + (Number(timing.duration) || 0) * (timing.iterations ?? 1);
+            end = Math.max(end, now + span + 100);
           }
-          remember();
-          if (!moved) break;
         }
-      }
-      // Everything it just started lands on its last frame, and the pins go back on.
-      for (const animation of this.doc.getAnimations?.() ?? []) {
-        try {
-          if (Number.isFinite(Number(animation.effect?.getTiming?.().duration))) animation.finish();
-          else animation.cancel();
-        } catch {
-          /* ignore */
+        for (const el of elements) {
+          const transform = el.style?.transform ?? '';
+          const before = previous.get(el) ?? '';
+          const frames = hasStyleMotion.get(el);
+          if (transform !== before) {
+            if (frames) frames.push({ time: now, transform });
+            else hasStyleMotion.set(el, [{ time: now, transform }]);
+            end = Math.max(end, now + 100);
+            previous.set(el, transform);
+            end = Math.max(end, now + 120);
+          }
         }
+        now = await tick();
+        if (!active()) return;
+      } while (now < Math.min(end, start + 3500));
+
+      for (const [el, frames] of hasStyleMotion) {
+        if (frames.length < 2) continue;
+        const first = frames[0].time;
+        const duration = frames[frames.length - 1].time - first;
+        if (duration <= 0) continue;
+        const native = this.captured.get(el) ?? [];
+        if (native.some(({ keyframes }) => keyframes.some((frame) => frame.transform !== undefined))) continue;
+        const delay = native.length ? Math.min(...native.map(({ timing }) => timing.delay ?? 0)) : 0;
+        this.captured.set(el, [...native, {
+          el,
+          timing: { duration, delay, fill: 'both' },
+          keyframes: frames.map(({ time, transform }) => ({
+            offset: (time - first) / duration,
+            transform: transform || 'none',
+          })),
+        }]);
       }
-      revealFinalState(this.win, section);
     } catch {
-      /* A deck whose hook throws stays on the whole-slide replay. */
+      // A failing deck hook leaves the existing playback fallbacks available.
+    } finally {
+      if (active()) {
+        this.stopDeckAnimations();
+        revealFinalState(win, section);
+      }
     }
   }
 
@@ -1272,12 +1306,15 @@ export class Stage {
    * answering "true" cannot spin forever.
    */
   private stepPipeline(win: Window & { __pipeAdvance?: () => boolean }): void {
+    const section = this.liveSection(this._current);
     const advance = win.__pipeAdvance;
     if (typeof advance !== 'function') return;
     const STEPS = 40;
     const STEP_MS = 700;
     let taken = 0;
+    const replay = this.lastReplayAt;
     const tick = (): void => {
+      if (!this.animRoom || this.lastReplayAt !== replay || this.liveSection(this._current) !== section) return;
       let moved = false;
       try {
         moved = advance.call(win) === true;
@@ -1298,8 +1335,8 @@ export class Stage {
     this.animNames = new WeakMap();
     this.captured = new Map();
     this.capturedTop = -1;
-    this.primedTop = -1;
-    this.scripted = new Map();
+    this.primedSection = null;
+    this.priming = null;
     if (!this.liveRoot) return;
     for (const el of Array.from(this.liveRoot.querySelectorAll('*'))) {
       const name = this.rawAnimationName(el);

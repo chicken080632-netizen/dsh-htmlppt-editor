@@ -203,7 +203,53 @@ $env:TEMP='D:\DeepSeek Project\Test\_tmp-build'; $env:TMP=$env:TEMP; npm run bui
 - 顺带：`.fragment` 的"编辑时强制可见"规则改成 `:not(.lec-animmode)`，否则动画房间里 fragment 类动画永远看不到；`lec-anim-restart`、`lec-replaying` 都加进 `RUNTIME_CLASSES`，保存时不会写回文件。
 - 实测（GuiZang `en/ppt-magazine` 第 1 页，5 条动画）：点第 2 行的元素 opacity 1.00 → 0.00 → 0.38（300ms）→ 1.00（900ms）、`currentTime` 0→383ms；`Play slide` 连点两次都是 5 条动画在跑，播完回到 0，退出房间仍是 0（编辑态照旧按住）。
 
-### 修复：点一行应只播那一个元素，别整页重播
+### 改动：点一行只重播那一个对象（PowerPoint 的读法）
+
+- 语义（用户 2026-12-04 定）：一页有 5 个组件各有一个动画，点第 3 行 → 只有组件 3 重播一次，组件 1/2/4/5 保持播放完毕的样子不动。行不是"整页第 N 步"，是"这一个对象的入场"。
+- 走过的弯路（都已被替换，不要退回去）：
+  - 先是 `win.__playSlide()` + 循环 `__pipeAdvance()` 请 deck 自己播：cascade 页在 `__playSlide` 里就把整页播完，于是"点第 1 行 = 播全部"。
+  - 然后改成"前 N 个可见、其余藏起来"（`lec-final` / `lec-notyet` 两套类）：点第 3 行时后两个藏起来、且第 4/5 个像是被播了，同样不是 PowerPoint 的行为。
+- 现在的实现（`Stage.replayElement()`）：动手前先把本页**所有**动画元素钉成完成态（`clearNotYet()` + 逐个 `FINAL_CLASS`），再把目标元素从终态里摘出来，让它自己重播一次，`duration + 140ms` 后重新钉回完成态：
+
+  ```ts
+  for (const entry of collectAnimations(section, this.win, (item) => this.animName(item))) {
+    entry.el.classList.add(FINAL_CLASS);
+  }
+  clearFinalState(host);          // 只把目标从终态里拿出来
+  // …captured / scripted / live / 合成淡入，四条路任选其一
+  ```
+
+- 动画来源优先级：`captured`（prime 时用 WAAPI 抓到的关键帧，仅当首帧 `opacity < 0.95` 或带 transform）→ `scripted`（prime 时记下的 inline 起始 opacity/transform，仅当 `from.opacity < 0.95`）→ 元素上仍在的有限动画（`cancel()` + `play()`）→ **自合成**「淡入 + 上浮 10px、460ms、`cubic-bezier(.22,1,.36,1)`」。deck 早已播过一遍、记录里是 1 → 1 的情况会落到自合成，所以任何 deck、任何一次点击都有可见动作。
+- `AnimPanel.play()` 只调 `replayElement()`；`播放本页`（`replaySlide()`）才整页从头播，用来检查动画本身。
+- 实测（GuiZang `en/ppt-magazine`，采样的可见元素透明度）：
+  - 第 1 页点第 3 行 → `[1,1,0,1,1]` → `[1,1,.6,1,1]` → `[1,1,1,1,1]`（其余全程 1）
+  - 第 1 页点第 5 行 → `[1,1,1,1,0]` → `[1,1,1,1,.14]` → `[1,1,1,1,1]`
+  - 第 6 页点第 3 行 → `[1,1,.5,1,1,1]` → `[1,1,.98,1,1,1]` → 全 1
+- 回归：`animmode.spec.ts` 9 passed，其中 `a row replays that object alone, the rest of the slide holds still` 用 `editor.addSlide()` 在内存里造一页三个 `[data-anim]` 的方框，点第 2 行后断言「第 2 个方框的透明度掉下去又回来、第 1/3 个始终 > 0.95」（**不要**往共享的 `test/.tmp/demo` 里写文件：`file-mode.spec.ts` 会把整个目录灌进内存文件系统，多一个 deck 会让它打不开，这也是当时"file-mode 全量必失败、单跑必通过"的原因）。
+- 全量 e2e 97 passed / 1 failed（上游既有 `inspector.spec.ts:174 #6`）；单测 169 passed。
+
+- 语义（用户 2026-12-04 提出）：右侧第 N 行不是一个"播放这个元素"的按钮，而是"这一页播到第 N 步时是什么样"。点第 1 行就该只看见第 1 个元素，其余藏着。
+- 旧做法是请 deck 自己播：`win.__playSlide(top)` + 循环 `win.__pipeAdvance()`。问题在于这套 deck 的 cascade 页在 `__playSlide` 里就把整页依次播完，于是"点第 1 行 = 播了全部"，正是用户报的 bug。
+- 现在的做法完全不问 deck（`Stage.showStep()`）：
+
+  ```ts
+  const entries = collectAnimations(section, this.win, (el) => this.animName(el));
+  if (entries.length === 0) return false;
+  clearFinalState(section);
+  clearNotYet(section);
+  entries.forEach((entry, index) => {
+    entry.el.classList.add(index <= step ? FINAL_CLASS : NOTYET_CLASS);
+  });
+  return true;
+  ```
+
+  前 N 个加 `lec-final`（`opacity:1 !important`），其余加 `lec-notyet`（`opacity:0 !important; visibility:hidden !important`）。瞬时、可反复点、与 deck 用什么动画语言无关。
+- `finalState.ts` 配套加了反向类 `NOTYET_CLASS` / `NOTYET_CSS` / `clearNotYet(section)`；`revealFinalStateOf()` 开头先 `clearNotYet(current)`，换页或回落到"整页完成态"时被藏起来的元素会放回来。
+- 进房间仍是整页完成态；`Play slide`（`.lec-anim-playall`）仍是整页按 deck 自己的节奏播一遍，用来检查动画本身。
+- 实测（GuiZang `en/ppt-magazine`，可见元素数）：第 1 页 `entry [1,1,1,1,1]`、`row1 [1,0,0,0,0]`、`row3 [1,1,1,0,0]`、`row5 [1,1,1,1,1]`；第 6 页 `row1 [1,0,0,0,0,0]`、`row3 [1,1,1,0,0,0]`、`row6 [1,1,1,1,1,1]`。
+- 回归：`animmode.spec.ts` 9 passed（新增 `a row reveals that step alone, not the whole cascade`）；全量 e2e 97 passed / 1 failed（上游既有 `inspector.spec.ts:174 #6`）；单测 169 passed。
+- 更早的修正（保留备查）：点行要先 `select()` 再播，否则 settle 会把刚起的动画 `finish()` 到末帧；`replayOwned` 让 settle 跳过房间亲手起的动画；进房间时 `enterAnimRoom()` 负责按住 deck 并把当页补钉成完成态（否则 pipeline 页空白）。
+
 
 - 现象：动画房间里点某一行动画，整页从头播一遍。
 - 原因一：`stopDeckAnimations()` 用 `cancel()`，Animation 对象被丢掉，之后没有任何东西可以单独重播。改成 `finish()`——跳到最后一帧、对象保留，于是同一元素可以被反复重启；无限循环的背景动画才是 `cancel()`。

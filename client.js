@@ -371,7 +371,7 @@ window.__ModuleLoader__.load({
                   onClick: () => setActive(row.rel),
                 },
                   h('div', { className: 'lct-item-main' },
-                    h('div', { className: 'lct-item-name' }, `${row.name}${row.deck ? '' : t('（不像幻灯片）', ' (not a deck)')}`),
+                    h('div', { className: 'lct-item-name' }, `${row.name}${row.card ? t('（卡片）', ' (cards)') : row.page ? t('（网页）', ' (web page)') : row.deck ? '' : t('（不像幻灯片）', ' (not a deck)')}`),
                     h('div', { className: 'lct-item-path', title: row.rel }, row.rel),
                   ),
                   h(Btn, { onClick: () => { setActive(row.rel); openEditor(row.rel) } }, t('在浏览器编辑', 'Edit in browser')),

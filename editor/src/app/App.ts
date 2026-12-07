@@ -1,3 +1,4 @@
+import { openPageEditor } from '../ui/PageEditor';
 /**
  * App — wires the editor to the UI and to a workspace; handles opening,
  * saving, keyboard shortcuts, clipboard/file drops and the welcome screen.
@@ -357,6 +358,10 @@ export class App {
     this.setLoading(true, 'Loading deck…');
     try {
       const text = await ws.readText(deckPath);
+      if (new DOMParser().parseFromString(text, 'text/html').documentElement.dataset.medium === 'page') {
+        openPageEditor(ws, deckPath, text);
+        return;
+      }
       const partPaths = detectParts(text);
       const parts = [];
       for (const rel of partPaths) {

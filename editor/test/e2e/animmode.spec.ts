@@ -1,5 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { goToSlide, openDeck } from './helpers';
+
+/** The deck the CLI serves in the e2e run (see test/e2e/prepare.js). */
+const DEMO = join(dirname(fileURLToPath(import.meta.url)), '..', '.tmp', 'demo');
 
 /** The deck itself, inside the editing frame. */
 const FRAME = '.lec-stage-frame';
@@ -125,4 +131,95 @@ test.describe('the animation room', () => {
     // a leftover would put the old slide on top of the new one.
     expect(pins[1]).toBe(0);
   });
+
+  test('a row replays that object alone, the rest of the slide holds still', async ({ page }) => {
+    await openDeck(page);
+    // A slide of three plain animated boxes, added in memory: "one box moved" and
+    // "the whole cascade played" can only be told apart with more than one row.
+    const slide = await page.evaluate(() =>
+      (window as unknown as { lectern: { editor: { addSlide: (html: string) => number } } }).lectern.editor.addSlide(
+        '<section><h1>A slide of three rows</h1>' +
+          '<div data-anim style="opacity:0">one</div>' +
+          '<div data-anim style="opacity:0">two</div>' +
+          '<div data-anim style="opacity:0">three</div></section>',
+      ),
+    );
+    await goToSlide(page, slide);
+    await page.locator('.lec-btn[data-action="anim"]').click();
+
+    const chips = page.locator('.lec-anim-chip');
+    await expect(chips).toHaveCount(3);
+
+    /** Opacity of the slide's animated elements, in row order. */
+    const opacities = async () =>
+      page.evaluate(() => {
+        const lectern = (window as unknown as { lectern: Lectern }).lectern;
+        const station = document.querySelector('.lec-stage-frame') as HTMLIFrameElement | null;
+        const section = lectern.editor.stage.liveTopSections()[lectern.editor.current.top];
+        if (!station?.contentDocument || !section) return [] as number[];
+        return Array.from(section.querySelectorAll('[data-anim]')).map((el) =>
+          Number(el.ownerDocument.defaultView?.getComputedStyle(el).opacity ?? 0),
+        );
+      });
+
+    // The room holds the slide finished, so all three boxes are on screen.
+    await expect.poll(async () => (await opacities()).every((value) => value > 0.95)).toBe(true);
+
+    await chips.nth(1).click();
+    const seen: number[][] = [];
+    for (let i = 0; i < 8; i += 1) {
+      seen.push(await opacities());
+      await page.waitForTimeout(70);
+    }
+    // The clicked box leaves and comes back ...
+    expect(seen.some((sample) => sample[1] < 0.9)).toBe(true);
+    // ... and nothing else on the slide moves.
+    expect(seen.every((sample) => sample[0] > 0.95 && sample[2] > 0.95)).toBe(true);
+  });
+
+  test('replays delayed native opacity and scripted horizontal motion for just the selected row', async ({ page }) => {
+    const frame = await openDeck(page);
+    const top = await page.evaluate(() => {
+      const { editor } = (window as unknown as {
+        lectern: { editor: { addSlide: (html: string) => number } };
+      }).lectern;
+      return editor.addSlide(
+        '<section><div data-anim="left">left</div><div data-anim="right">right</div></section>',
+      );
+    });
+    await goToSlide(page, top);
+    const targets = frame.locator('section.present [data-anim]');
+    await expect(targets).toHaveCount(2);
+    await targets.first().evaluate((left) => {
+      const win = left.ownerDocument.defaultView as Window & { __playSlide?: () => void };
+      const right = left.nextElementSibling!;
+      win.__playSlide = () => {
+        win.requestAnimationFrame((start) => {
+          for (const target of [left, right]) {
+            target.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 450, fill: 'forwards' });
+          }
+          const draw = (now: number) => {
+            const distance = Math.max(0, 60 * (1 - (now - start) / 450));
+            (left as HTMLElement).style.transform = `translateX(${-distance}px)`;
+            (right as HTMLElement).style.transform = `translateX(${distance}px)`;
+            if (distance > 0) win.requestAnimationFrame(draw);
+          };
+          draw(start);
+        });
+      };
+    });
+    await page.locator('.lec-btn[data-action="anim"]').click();
+    await page.locator('.lec-anim-chip').first().click();
+    await expect.poll(() => targets.evaluateAll(([left, right]) => {
+      const win = left.ownerDocument.defaultView!;
+      const leftStyle = win.getComputedStyle(left);
+      const rightStyle = win.getComputedStyle(right);
+      const leftMatrix = new DOMMatrix(leftStyle.transform);
+      const rightMatrix = new DOMMatrix(rightStyle.transform);
+      return leftMatrix.m41 < -10 && leftMatrix.m42 === 0
+        && Number(leftStyle.opacity) < 0.99
+        && rightMatrix.isIdentity && Number(rightStyle.opacity) > 0.99;
+    }), { intervals: [30, 50, 50] }).toBe(true);
+  });
+
 });

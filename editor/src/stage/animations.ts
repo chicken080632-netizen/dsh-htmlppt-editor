@@ -174,6 +174,7 @@ export function captureAnimations(section: Element | null | undefined): Map<Elem
     const target = effect?.target;
     if (!target || target === section || !section.contains(target)) continue;
     const timing = animationTiming(effect);
+    if (timing.iterations === Infinity) continue;
     if (timing.duration === undefined) continue; // endless, not an entrance
     let keyframes: Keyframe[] = [];
     try {
@@ -190,12 +191,15 @@ export function captureAnimations(section: Element | null | undefined): Map<Elem
 }
 
 /** Plays one element's captured animations and nothing else. */
-export function playCaptured(list: readonly CapturedAnimation[]): boolean {
-  let played = false;
+export function playCaptured(list: readonly CapturedAnimation[]): Animation[] {
+  const played: Animation[] = [];
+  const firstDelay = Math.max(0, Math.min(...list.map(({ timing }) => timing.delay ?? 0)));
   for (const entry of list) {
     try {
-      (entry.el as HTMLElement).animate(entry.keyframes, entry.timing);
-      played = true;
+      played.push(entry.el.animate(entry.keyframes, {
+        ...entry.timing,
+        delay: (entry.timing.delay ?? 0) - firstDelay,
+      }));
     } catch {
       /* a keyframe the browser will not replay — skip it */
     }

@@ -1,12 +1,24 @@
 # dsh-htmlppt-editor
 
-给 DeepSeek Harness 加一个左侧栏入口：**在浏览器里直接改 AI 生成的 HTML 幻灯片，改完存回原文件**，不用每次叫 agent 重跑一遍。
+> DSH 本地 HTML 可视化编辑器。支持网页、卡片和幻灯片，通过 DSH 侧栏扫描目录，在 Edge、Chrome 等浏览器里编辑并保存回源文件。
 
 面板本身只做控制台的事 —— 选目录、列 deck、起停编辑器、开编辑器；真正的拖动／双击改字／排版发生在一个本地运行的可视化编辑器里。这个编辑器（[Lectern](https://github.com/calumhrmurray/lectern)，MIT）的**完整源码和构建产物就在本仓库的 `editor/` 下**：不依赖 npm 上的 `lectern-editor`，不需要你全局安装任何东西，想改编辑器功能也能直接改源码重新构建。
 
 ```text
 插件页装上 → 左侧栏出现「HTML PPT 编辑器」→ 选 deck 的上一层目录 → 扫描 → 打开编辑器 → 拖动/改字 → Ctrl+S
 ```
+
+## 支持的文档
+
+| 类型 | 识别与使用 |
+| --- | --- |
+| 幻灯片 | 支持 Reveal.js 和符合 Lectern 结构的 HTML 幻灯片。保留逐页编辑、安静模式、动画房间和演讲模式。 |
+| 归藏卡片 | 识别带 `data-medium="card"` 的归藏 HTML 源稿，侧栏标为「卡片」。逐张切换，画布和缩略图按源稿适配竖版、方版与宽版。 |
+| 归藏静态网页 | 识别带 `data-medium="page"` 的 HTML，侧栏标为「网页」。以整页滚动方式打开。 |
+
+网页模式的左侧大纲按标题分层，随滚动高亮当前章节，也可以收起。点击大纲只跳转，右侧保留原选中元素。点选正文、图片或链接后，可编辑文字或地址，以及字体、字重、字号、对齐、颜色、尺寸、X/Y 偏移和四向内外边距。偏移保留元素在布局中的原占位。顶部提供撤销、重做和「保存 HTML」。编辑预览暂停网页脚本，保存只写回相关源码；已导出的 WebP/PNG 需要找到原 HTML 源稿来改。
+
+升级后完全退出并重新进入 DSH，再扫描目录，可重新加载新版的文件类型识别。
 
 ## 它解决什么
 
@@ -103,6 +115,8 @@ npm run build   # 类型检查 + 构建 → editor/dist，同时刷新 Lectern.h
 
 | 版本 | 变化 |
 | --- | --- |
+| 1.2.0 | 新增归藏卡片、静态网页模式和 DSH 文件类型标签。网页提供滚动大纲、紧凑属性栏和源码级保存。修复部分脚本动画只播放通用渐显的问题，捕获单组件的原始关键帧与位移。 |
+| 1.1.6 | **动画房间的行 = 一个对象的一次入场**（PowerPoint 的读法）：点第 3 行只重播第 3 个组件，其余保持播放完毕的样子不动；`播放本页` 才整页从头播。1.1.5 用 deck 自己的播放入口驱动，cascade 页点第一行会把整页播完，这一版改成由编辑器直接驱动单个元素（优先用 deck 记录下来的关键帧，没有可用记录时用一次淡入上浮）。 |
 | 1.1.5 | 界面全中文化（约 300 条词条，跟随系统语言，可用 `?lang=zh/en` 指定；字体栈与行距按中文调过）。**动画房间改成按步预览**：点第 N 行就停在「播到第 N 步」的状态（前面显示、后面保持未出场），进房间时整页是完成态，翻页后也会重新钉住。**明→暗切换改到工具栏**（月亮 / 太阳按钮），取消原来「点画布周边换房间」的手感陷阱；切房间会让 deck 重绘，所以切完会重新钉住当前页。 |
 | 1.1.4 | 面板新增「用哪个浏览器打开」下拉（系统默认 / Edge / Chrome / Firefox）；`Present` 时把编辑器的画布与缩略图停掉，同一个 deck 不再在后台重复渲染。 |
 | 1.1.3 | 编辑时一律按住 deck 的动画（CSS `lec-no-anim` 与脚本动画两路），缩略图对每一页都跑终态；修掉「第 N+1 页回到第 N 页时左侧出现点阵块」和翻页时的移入抖动。 |
@@ -119,6 +133,8 @@ MIT。`editor/` 是 [Lectern](https://github.com/calumhrmurray/lectern)（MIT，
 ---
 
 ## English
+
+**New in 1.2.0:** The launcher recognizes Guizang card (`data-medium="card"`) and static-page (`data-medium="page"`) HTML sources. Cards keep their original artboard aspect ratios. Pages open as one scrollable document with a collapsible outline, compact element inspector, undo/redo and source-preserving save. Restart DSH after upgrading to reload scan classifications.
 
 A DeepSeek Harness sidebar panel for editing AI-generated HTML slide decks in the browser, with changes saved straight back into the file. It wraps [Lectern](https://github.com/calumhrmurray/lectern): the panel picks a folder, lists decks, starts and stops the local editor, and opens it in a new tab. The editor's **full source and build output live in `editor/`**, so nothing has to be installed from npm and no global Lectern install is needed.
 

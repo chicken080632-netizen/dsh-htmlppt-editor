@@ -53,10 +53,12 @@ export class Navigator {
     if (!refs.length) {
       this.container.appendChild(h('div', { class: 'lec-nav-empty' }, 'No slides yet.'));
     }
-    const { width, height } = ed.stage.slideSize;
-    const ratio = height / width;
     let n = 0;
     for (const ref of refs) {
+      const style = ed.stage.isCardDeck ? ed.stage.win.getComputedStyle(ed.stage.liveSection(ref)) : null;
+      const width = Number.parseFloat(style?.width ?? "") || ed.stage.slideSize.width;
+      const height = Number.parseFloat(style?.height ?? "") || ed.stage.slideSize.height;
+      const ratio = height / width;
       const isSub = ref.sub !== null;
       const numLabel = isSub ? `${ref.top + 1}.${(ref.sub ?? 0) + 1}` : String(ref.top + 1);
       if (!isSub) n++;
@@ -109,10 +111,9 @@ export class Navigator {
   fitThumbs(): void {
     const ed = this.app.editor;
     if (!ed.ready) return;
-    const { width } = ed.stage.slideSize;
     for (const c of this.cards) {
       const wrapW = c.iframe.parentElement?.clientWidth ?? 0;
-      if (wrapW) c.iframe.style.transform = `scale(${wrapW / width})`;
+      if (wrapW) c.iframe.style.transform = `scale(${wrapW / Number(c.iframe.width)})`;
     }
   }
 
